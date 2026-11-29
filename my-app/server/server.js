@@ -1,3 +1,4 @@
+// Main handler
 import 'dotenv/config';
 import express from 'express';
 import session from 'cookie-session';
@@ -9,6 +10,7 @@ import { registerRoomRoutes } from './rooms.js';
 import { registerMessageRoutes } from './messages.js';
 import { setupRealtime } from './realtime.js';
 import { fileURLToPath } from 'node:url';
+import { registerDirectMessageRoutes } from './directMessages.js';
 
 const app = express();
 const port = Number(process.env.PORT ?? 3001);
@@ -30,6 +32,7 @@ const io = setupRealtime(httpServer, sessionMiddleware, frontendOrigin);
 registerAuthRoutes(app, frontendOrigin);
 registerRoomRoutes(app);
 registerMessageRoutes(app, io);
+registerDirectMessageRoutes(app);
 
 const frontendDirectory = fileURLToPath(new URL('../dist/', import.meta.url));
 const frontendIndex = fileURLToPath(new URL('../dist/index.html', import.meta.url));
