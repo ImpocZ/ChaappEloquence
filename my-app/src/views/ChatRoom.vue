@@ -6,6 +6,15 @@
   <div v-else-if="user">
     <img v-if="user.avatar" :src="user.avatar" alt="Profile avatar" />
     <span>{{ user.username ?? 'No nickname yet' }}</span>
+    
+    <UserSearch @select="selectedDmUser = $event" />
+
+    <DmInvitationForm
+      v-if="selectedDmUser"
+      :key="selectedDmUser.user_id"
+      :person="selectedDmUser"
+      @close="selectedDmUser = null"
+    />
     <p v-if="roomsLoading">Loading rooms…</p>
     <p v-else-if="roomsError" role="alert">{{ roomsError }}</p>
 
@@ -43,6 +52,8 @@ import RoomConversation from '../components/RoomConversation.vue';
 console.log('ChatRoom.vue loaded');
 import { useAuth } from '../composables/useAuth';
 import ChooseUsername from '../components/ChooseUsername.vue';
+import UserSearch from '../components/UserSearch.vue';
+import DmInvitationForm from '../components/DmInvitationForm.vue';
 
 const { user, loading, error } = useAuth();
 
@@ -50,6 +61,7 @@ const rooms = ref([]);
 const selectedRoom = ref(null);
 const roomsLoading = ref(false);
 const roomsError = ref('');
+const selectedDmUser = ref(null);
 
 async function loadRooms() {
   roomsLoading.value = true;
