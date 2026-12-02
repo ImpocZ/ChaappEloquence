@@ -8,7 +8,7 @@
     <span>{{ user.username ?? 'No nickname yet' }}</span>
     
     <UserSearch @select="selectedDmUser = $event" />
-
+    <DmInvitations @accepted="loadRooms" />
     <DmInvitationForm
       v-if="selectedDmUser"
       :key="selectedDmUser.user_id"
@@ -54,6 +54,7 @@ import { useAuth } from '../composables/useAuth';
 import ChooseUsername from '../components/ChooseUsername.vue';
 import UserSearch from '../components/UserSearch.vue';
 import DmInvitationForm from '../components/DmInvitationForm.vue';
+import DmInvitations from '../components/DmInvitations.vue';
 
 const { user, loading, error } = useAuth();
 
