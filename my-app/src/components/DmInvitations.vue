@@ -1,9 +1,11 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
 
 const emit = defineEmits(['accepted']);
 
 const invitations = ref([]);
+const selected = ref(null);
+const dialog = ref(null);
 const loading = ref(false);
 const busy = ref(false);
 const error = ref('');
@@ -17,7 +19,9 @@ async function loadInvitations() {
       credentials: 'include',
     });
 
-    if (!response.ok) throw new Error('Could not load invitations.');
+    if (!response.ok) {
+      throw new Error('Could not load invitations.');
+    }
 
     invitations.value = await response.json();
   } catch (err) {
@@ -27,7 +31,22 @@ async function loadInvitations() {
   }
 }
 
-async function respond(roomId, decision) {
+async function openInvitation(invitation) {
+  selected.value = invitation;
+  error.value = '';
+
+  await nextTick();
+  dialog.value.showModal();
+}
+
+function closeDialog() {
+  if (!busy.value) dialog.value.close();
+}
+
+async function respond(decision) {
+  if (busy.value || !selected.value) return;
+
+  const roomId = selected.value.room_id;
   busy.value = true;
   error.value = '';
 
@@ -42,13 +61,17 @@ async function respond(roomId, decision) {
       },
     );
 
-    if (!response.ok) throw new Error('Could not respond to invitation.');
+    if (!response.ok) {
+      throw new Error('Could not respond to invitation.');
+    }
 
     invitations.value = invitations.value.filter(
       invitation => invitation.room_id !== roomId,
     );
 
-    if (decision === 'accepted') emit('accepted');
+    dialog.value.close();
+
+    if (decision === 'accepted') emit('accepted', roomId);
   } catch (err) {
     error.value = err.message;
   } finally {
@@ -61,28 +84,22 @@ onMounted(loadInvitations);
 
 <template>
   <section
-    class="mb-4 rounded-xl border border-yellow-300 bg-yellow-100 p-3 text-yellow-950"
+    class="rounded-xl border border-yellow-300 bg-yellow-100 p-3 text-yellow-950"
     aria-labelledby="invitation-heading"
   >
     <header class="flex flex-wrap items-center justify-between gap-2">
-      <h3
-        id="invitation-heading"
-        class="flex items-center gap-2 text-sm font-bold"
-      >
+      <h2 id="invitation-heading" class="text-sm font-bold">
         <span
           v-if="invitations.length"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-red-700 text-sm font-black text-white"
+          class="mr-1 font-black text-red-700"
           aria-hidden="true"
-        >
-          !
-        </span>
-
-        DM requests ({{ invitations.length }})
-      </h3>
+        >!</span>
+        Requests ({{ invitations.length }})
+      </h2>
 
       <button
         type="button"
-        class="rounded-md px-2 py-1 text-xs font-medium hover:bg-yellow-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yellow-800 disabled:cursor-wait disabled:opacity-50"
+        class="rounded px-2 py-1 text-xs hover:bg-yellow-200 disabled:opacity-50"
         :disabled="loading || busy"
         @click="loadInvitations"
       >
@@ -90,67 +107,106 @@ onMounted(loadInvitations);
       </button>
     </header>
 
-    <p
-      v-if="error"
-      class="mt-3 text-sm text-red-800"
-      role="alert"
-    >
+    <p v-if="error" class="mt-2 text-sm text-red-800" role="alert">
       {{ error }}
     </p>
 
-    <p v-if="loading" class="mt-3 text-sm" role="status">
+    <p v-if="loading" class="mt-2 text-sm" role="status">
       Loading…
     </p>
 
-    <article
-      v-for="invitation in invitations"
-      :key="invitation.room_id"
-      class="mt-3 border-t border-yellow-300 pt-3"
-    >
-      <div class="flex items-center gap-2">
-        <img
-          v-if="invitation.avatar"
-          :src="invitation.avatar"
-          class="h-8 w-8 shrink-0 rounded-full object-cover"
-          alt=""
-          referrerpolicy="no-referrer"
-        >
-
-        <strong class="min-w-0 break-words text-sm">
-          {{ invitation.username }}
-        </strong>
-      </div>
-
-      <p class="my-3 whitespace-pre-wrap break-words text-sm">
-        {{ invitation.intro_message }}
-      </p>
-
-      <div class="flex flex-wrap gap-2">
+    <ul class="mt-2 space-y-1">
+      <li
+        v-for="invitation in invitations"
+        :key="invitation.room_id"
+      >
         <button
           type="button"
-          class="rounded-md bg-green-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-800 disabled:cursor-wait disabled:opacity-50"
-          :disabled="busy"
-          @click="respond(invitation.room_id, 'accepted')"
+          class="flex w-full items-center gap-2 rounded-lg p-2 text-left hover:bg-yellow-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-800"
+          aria-haspopup="dialog"
+          @click="openInvitation(invitation)"
         >
-          Accept
-        </button>
+          <img
+            v-if="invitation.avatar"
+            :src="invitation.avatar"
+            class="h-8 w-8 shrink-0 rounded-full object-cover"
+            alt=""
+            referrerpolicy="no-referrer"
+          >
+          <span
+            v-else
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-yellow-300 font-bold"
+            aria-hidden="true"
+          >
+            {{ invitation.username?.charAt(0).toUpperCase() || '?' }}
+          </span>
 
-        <button
-          type="button"
-          class="rounded-md bg-red-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800 disabled:cursor-wait disabled:opacity-50"
-          :disabled="busy"
-          @click="respond(invitation.room_id, 'declined')"
-        >
-          Deny
+          <span class="min-w-0 break-words text-sm font-medium">
+            {{ invitation.username }}
+          </span>
         </button>
-      </div>
-    </article>
+      </li>
+    </ul>
 
     <p
       v-if="!loading && !error && !invitations.length"
-      class="mt-3 text-sm"
+      class="mt-2 text-sm"
     >
       No pending requests.
     </p>
   </section>
+
+  <dialog
+    ref="dialog"
+    class="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-black/50"
+    aria-labelledby="request-dialog-heading"
+    @close="selected = null"
+    @cancel="busy && $event.preventDefault()"
+  >
+    <template v-if="selected">
+      <header class="flex items-center justify-between gap-3">
+        <h2 id="request-dialog-heading" class="min-w-0 break-words font-bold">
+          DM request from {{ selected.username }}
+        </h2>
+
+        <button
+          type="button"
+          class="shrink-0 rounded px-2 py-1 text-sm hover:bg-slate-100 disabled:opacity-50"
+          :disabled="busy"
+          autofocus
+          @click="closeDialog"
+        >
+          Close
+        </button>
+      </header>
+
+      <p class="my-5 whitespace-pre-wrap break-words rounded-lg bg-yellow-50 p-3">
+        {{ selected.intro_message }}
+      </p>
+
+      <p v-if="error" class="mb-3 text-sm text-red-800" role="alert">
+        {{ error }}
+      </p>
+
+      <div class="flex justify-end gap-2" :aria-busy="busy">
+        <button
+          type="button"
+          class="rounded-lg bg-red-800 px-4 py-2 font-medium text-white hover:bg-red-900 disabled:opacity-50"
+          :disabled="busy"
+          @click="respond('declined')"
+        >
+          Deny
+        </button>
+
+        <button
+          type="button"
+          class="rounded-lg bg-green-800 px-4 py-2 font-medium text-white hover:bg-green-900 disabled:opacity-50"
+          :disabled="busy"
+          @click="respond('accepted')"
+        >
+          Accept
+        </button>
+      </div>
+    </template>
+  </dialog>
 </template>
