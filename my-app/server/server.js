@@ -32,7 +32,7 @@ const io = setupRealtime(httpServer, sessionMiddleware, frontendOrigin);
 registerAuthRoutes(app, frontendOrigin);
 registerRoomRoutes(app);
 registerMessageRoutes(app, io);
-registerDirectMessageRoutes(app);
+registerDirectMessageRoutes(app, io);
 
 const frontendDirectory = fileURLToPath(new URL('../dist/', import.meta.url));
 const frontendIndex = fileURLToPath(new URL('../dist/index.html', import.meta.url));

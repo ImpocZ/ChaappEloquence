@@ -125,6 +125,7 @@
 
 <script setup>
 import { ref, watch } from 'vue';
+import { io } from 'socket.io-client';
 
 import RoomConversation from '../components/RoomConversation.vue';
 
@@ -188,8 +189,33 @@ async function handleInvitationAccepted(roomId) {
 
 watch(
   () => Boolean(user.value?.username),
-  hasUsername => {
-    if (hasUsername) loadRooms();
+  (hasUsername, _previous, onCleanup) => {
+    if (!hasUsername) {
+      rooms.value = [];
+      selectedRoom.value = null;
+      return;
+    }
+
+    loadRooms();
+
+    const notificationSocket = io({
+      withCredentials: true,
+      forceNew: true,
+      autoConnect: false,
+    });
+
+    notificationSocket.on('user:ready', loadRooms);
+    notificationSocket.on('rooms:changed', loadRooms);
+
+    notificationSocket.on('connect_error', err => {
+      console.error('Notification socket could not connect:', err.message);
+    });
+
+    onCleanup(() => {
+      notificationSocket.disconnect();
+    });
+
+    notificationSocket.connect();
   },
   { immediate: true },
 );
