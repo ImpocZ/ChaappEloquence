@@ -5,7 +5,10 @@ import { io } from 'socket.io-client';
 const props = defineProps({
   roomId: { type: String, required: true },
   title: { type: String, required: true },
+  currentUsername: { type: String, required: true },
 });
+
+const emit = defineEmits(['dm-request']);
 
 const messages = ref([]);
 const loading = ref(true);
@@ -76,6 +79,21 @@ async function loadMessages() {
 function toggleMenu(messageId) {
   openMenuId.value =
     openMenuId.value === messageId ? null : messageId;
+}
+
+function canInvite(message) {
+  return (
+    !message.deleted_at &&
+    Boolean(message.username) &&
+    message.username.toLowerCase() !== props.currentUsername.toLowerCase()
+  );
+}
+
+function requestDm(message) {
+  if (!canInvite(message)) return;
+
+  openMenuId.value = null;
+  emit('dm-request', message.username);
 }
 
 async function selectReply(message) {
@@ -232,12 +250,7 @@ onUnmounted(() => {
   <section @keydown.esc="openMenuId = null">
     <h2>{{ props.title }}</h2>
 
-    <button
-      v-if="contextMessageId"
-      type="button"
-      :disabled="jumping"
-      @click="returnToLatest"
-    >
+    <button v-if="contextMessageId" type="button" :disabled="jumping" @click="returnToLatest">
       Back to latest messages
     </button>
 
@@ -248,42 +261,31 @@ onUnmounted(() => {
     <p v-else-if="messages.length === 0">No messages yet.</p>
 
     <ul v-else>
-      <li
-        v-for="message in messages"
-        :key="message.message_id"
-        :id="messageElementId(message.message_id)"
-        tabindex="-1"
-      >
+      <li v-for="message in messages" :key="message.message_id" :id="messageElementId(message.message_id)"
+        tabindex="-1">
         <header>
           <div>
-            <img
-              v-if="message.avatar"
-              :src="message.avatar"
-              alt=""
-              width="32"
-              height="32"
-              referrerpolicy="no-referrer"
-            />
+            <img v-if="message.avatar" :src="message.avatar" alt="" width="32" height="32"
+              referrerpolicy="no-referrer" />
             <strong>{{ message.username }}</strong>
           </div>
 
           <div v-if="!message.deleted_at">
-            <button
-              type="button"
-              :aria-expanded="openMenuId === message.message_id"
-              aria-label="Message options"
-              @click="toggleMenu(message.message_id)"
-            >
+            <button type="button" :aria-expanded="openMenuId === message.message_id" aria-label="Message options"
+              @click="toggleMenu(message.message_id)">
               ⋯
             </button>
 
-            <div v-if="openMenuId === message.message_id">
-              <button
-                type="button"
-                :disabled="sending"
-                @click="selectReply(message)"
-              >
+            <div v-if="openMenuId === message.message_id"
+              class="flex flex-col gap-1 rounded-lg border border-slate-500 p-2">
+              <button type="button" class="rounded px-3 py-2 text-left hover:bg-sky-700 hover:text-white"
+                :disabled="sending" @click="selectReply(message)">
                 Reply
+              </button>
+
+              <button v-if="canInvite(message)" type="button"
+                class="rounded px-3 py-2 text-left hover:bg-sky-700 hover:text-white" @click="requestDm(message)">
+                Invite to DM
               </button>
             </div>
           </div>
@@ -299,13 +301,9 @@ onUnmounted(() => {
               Original message deleted
             </span>
 
-            <button
-              v-else
-              type="button"
-              :disabled="jumping"
+            <button v-else type="button" :disabled="jumping"
               :aria-label="`Jump to original message by ${message.reply.username}`"
-              @click="jumpToMessage(message.reply.message_id)"
-            >
+              @click="jumpToMessage(message.reply.message_id)">
               <strong>{{ message.reply.username }}</strong>
               <span> — {{ message.reply.content }}</span>
             </button>
@@ -320,33 +318,19 @@ onUnmounted(() => {
       </li>
     </ul>
 
-    <form
-      v-if="!loading && !error"
-      @submit.prevent="sendMessage"
-    >
+    <form v-if="!loading && !error" @submit.prevent="sendMessage">
       <div v-if="replyingTo">
         <strong>Replying to {{ replyingTo.username }}</strong>
         <p>{{ replyingTo.content?.slice(0, 150) }}</p>
 
-        <button
-          type="button"
-          aria-label="Cancel reply"
-          :disabled="sending"
-          @click="replyingTo = null"
-        >
+        <button type="button" aria-label="Cancel reply" :disabled="sending" @click="replyingTo = null">
           ✕
         </button>
       </div>
 
       <label for="message-draft">Message</label>
 
-      <input
-        id="message-draft"
-        ref="draftInput"
-        v-model="draft"
-        :disabled="sending"
-        autocomplete="off"
-      />
+      <input id="message-draft" ref="draftInput" v-model="draft" :disabled="sending" autocomplete="off" />
 
       <button type="submit" :disabled="sending || !draft.trim()">
         {{ sending ? 'Sending…' : 'Send' }}

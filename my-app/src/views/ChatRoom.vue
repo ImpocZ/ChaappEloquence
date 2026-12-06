@@ -47,18 +47,23 @@
       </nav>
 
       <main class="min-w-0">
-        <RoomConversation
-          v-if="selectedRoom"
-          :key="selectedRoom.room_id"
-          :room-id="String(selectedRoom.room_id)"
-          :title="selectedRoom.name || 'Direct message'"
-        />
+      <RoomConversation
+        v-if="selectedRoom"
+        :key="selectedRoom.room_id"
+        :room-id="String(selectedRoom.room_id)"
+        :title="selectedRoom.name || 'Direct message'"
+        :current-username="user.username"
+        @dm-request="startDm"
+      />
         <p v-else-if="!roomsLoading">Select a conversation.</p>
       </main>
 
       <aside class="min-w-0">
         <h2 class="mb-3 font-bold">Direct messages</h2>
 
+        <p v-if="dmActionError" class="mb-3 text-sm text-red-600" role="alert">
+          {{ dmActionError }}
+        </p>
         <UserSearch @select="selectedDmUser = $event" />
 
         <DmInvitationForm
@@ -146,6 +151,51 @@ const selectedRoom = ref(null);
 const roomsLoading = ref(false);
 const roomsError = ref('');
 const selectedDmUser = ref(null);
+const dmActionError = ref('');
+const findingDmUser = ref(false);
+
+async function startDm(username) {
+  if (!username || findingDmUser.value) return;
+
+  const normalized = username.toLowerCase();
+
+  if (normalized === user.value?.username?.toLowerCase()) return;
+
+  dmActionError.value = '';
+
+  const existingRoom = rooms.value.find(
+    room =>
+      room.type === 'dm' &&
+      room.name?.toLowerCase() === normalized,
+  );
+
+  if (existingRoom) {
+    selectedDmUser.value = null;
+    selectedRoom.value = existingRoom;
+    return;
+  }
+
+  findingDmUser.value = true;
+
+  try {
+    const response = await fetch(
+      `/api/dms/user?username=${encodeURIComponent(username)}`,
+      { credentials: 'include' },
+    );
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Could not find that user.');
+    }
+
+    selectedDmUser.value = await response.json();
+  } catch (err) {
+    dmActionError.value = err.message;
+  } finally {
+    findingDmUser.value = false;
+  }
+}
+
 
 async function loadRooms() {
   roomsLoading.value = true;
