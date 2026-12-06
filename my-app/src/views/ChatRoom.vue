@@ -53,6 +53,7 @@
         :room-id="String(selectedRoom.room_id)"
         :title="selectedRoom.name || 'Direct message'"
         :current-username="user.username"
+        :room-type="selectedRoom.type"
         @dm-request="startDm"
       />
         <p v-else-if="!roomsLoading">Select a conversation.</p>

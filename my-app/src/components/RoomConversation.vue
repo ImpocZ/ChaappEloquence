@@ -6,6 +6,7 @@ const props = defineProps({
   roomId: { type: String, required: true },
   title: { type: String, required: true },
   currentUsername: { type: String, required: true },
+  roomType: { type: String, required: true },
 });
 
 const emit = defineEmits(['dm-request']);
@@ -83,6 +84,7 @@ function toggleMenu(messageId) {
 
 function canInvite(message) {
   return (
+    props.roomType != 'dm' &&
     !message.deleted_at &&
     Boolean(message.username) &&
     message.username.toLowerCase() !== props.currentUsername.toLowerCase()
