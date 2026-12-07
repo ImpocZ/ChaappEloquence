@@ -7,6 +7,7 @@ const props = defineProps({
   title: { type: String, required: true },
   currentUsername: { type: String, required: true },
   roomType: { type: String, required: true },
+  dmUsernames: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(['dm-request']);
@@ -82,17 +83,26 @@ function toggleMenu(messageId) {
     openMenuId.value === messageId ? null : messageId;
 }
 
-function canInvite(message) {
+function canContact(message) {
   return (
-    props.roomType != 'dm' &&
     !message.deleted_at &&
     Boolean(message.username) &&
+    Boolean(props.currentUsername) &&
     message.username.toLowerCase() !== props.currentUsername.toLowerCase()
   );
 }
 
+function dmActionLabel(message) {
+  const hasDm = props.dmUsernames.some(
+    username =>
+      username?.toLowerCase() === message.username?.toLowerCase(),
+  );
+
+  return hasDm ? 'Open DM' : 'Invite to DM';
+}
+
 function requestDm(message) {
-  if (!canInvite(message)) return;
+  if (!canContact(message)) return;
 
   openMenuId.value = null;
   emit('dm-request', message.username);
@@ -266,10 +276,29 @@ onUnmounted(() => {
       <li v-for="message in messages" :key="message.message_id" :id="messageElementId(message.message_id)"
         tabindex="-1">
         <header>
-          <div>
-            <img v-if="message.avatar" :src="message.avatar" alt="" width="32" height="32"
-              referrerpolicy="no-referrer" />
-            <strong>{{ message.username }}</strong>
+          <div class="flex items-center gap-2">
+            <button v-if="canContact(message)" type="button"
+              class="shrink-0 rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+              :aria-label="`${dmActionLabel(message)} with ${message.username}`" @click="requestDm(message)">
+              <img v-if="message.avatar" :src="message.avatar" class="h-8 w-8 rounded-full object-cover" alt=""
+                referrerpolicy="no-referrer">
+              <span v-else
+                class="flex h-8 w-8 items-center justify-center rounded-full bg-slate-200 font-bold text-slate-800"
+                aria-hidden="true">
+                {{ message.username.charAt(0).toUpperCase() }}
+              </span>
+            </button>
+
+            <img v-else-if="message.avatar" :src="message.avatar" class="h-8 w-8 rounded-full object-cover" alt=""
+              referrerpolicy="no-referrer">
+
+            <button v-if="canContact(message)" type="button"
+              class="rounded font-bold hover:text-sky-400 hover:underline"
+              :aria-label="`${dmActionLabel(message)} with ${message.username}`" @click="requestDm(message)">
+              {{ message.username }}
+            </button>
+
+            <strong v-else>{{ message.username }}</strong>
           </div>
 
           <div v-if="!message.deleted_at">
@@ -285,9 +314,9 @@ onUnmounted(() => {
                 Reply
               </button>
 
-              <button v-if="canInvite(message)" type="button"
+              <button v-if="canContact(message)" type="button"
                 class="rounded px-3 py-2 text-left hover:bg-sky-700 hover:text-white" @click="requestDm(message)">
-                Invite to DM
+                {{ dmActionLabel(message) }}
               </button>
             </div>
           </div>

@@ -21,6 +21,7 @@
     <p v-if="roomsLoading" class="mb-3" role="status">
       Loading rooms…
     </p>
+
     <p v-if="roomsError" class="mb-3 text-red-600" role="alert">
       {{ roomsError }}
     </p>
@@ -32,7 +33,7 @@
         <h2 class="mb-2 font-bold">General rooms</h2>
 
         <button
-          v-for="room in rooms.filter(room => room.type === 'general')"
+          v-for="room in generalRooms"
           :key="room.room_id"
           type="button"
           class="rounded-lg px-3 py-2 text-left hover:bg-sky-700 hover:text-white"
@@ -47,36 +48,43 @@
       </nav>
 
       <main class="min-w-0">
-      <RoomConversation
-        v-if="selectedRoom"
-        :key="selectedRoom.room_id"
-        :room-id="String(selectedRoom.room_id)"
-        :title="selectedRoom.name || 'Direct message'"
-        :current-username="user.username"
-        :room-type="selectedRoom.type"
-        @dm-request="startDm"
-      />
+        <RoomConversation
+          v-if="selectedRoom"
+          :key="selectedRoom.room_id"
+          :room-id="String(selectedRoom.room_id)"
+          :room-type="selectedRoom.type"
+          :title="selectedRoom.name || 'Direct message'"
+          :current-username="user.username"
+          :dm-usernames="dmUsernames"
+          @dm-request="startDm"
+        />
+
         <p v-else-if="!roomsLoading">Select a conversation.</p>
       </main>
 
       <aside class="min-w-0">
         <h2 class="mb-3 font-bold">Direct messages</h2>
 
-        <p v-if="dmActionError" class="mb-3 text-sm text-red-600" role="alert">
+        <p
+          v-if="dmActionError"
+          class="mb-3 text-sm text-red-600"
+          role="alert"
+        >
           {{ dmActionError }}
         </p>
-        <UserSearch @select="selectedDmUser = $event" />
 
-        <DmInvitationForm
-          v-if="selectedDmUser"
-          :key="selectedDmUser.user_id"
-          :person="selectedDmUser"
-          @close="selectedDmUser = null"
-        />
+        <p v-if="findingDmUser" class="mb-3 text-sm" role="status">
+          Finding user…
+        </p>
 
-        <nav aria-label="Direct messages" class="mt-4 flex flex-col gap-2">
+        <UserSearch @select="startDm($event.username)" />
+
+        <nav
+          aria-label="Direct messages"
+          class="mt-4 flex flex-col gap-2"
+        >
           <button
-            v-for="room in rooms.filter(room => room.type === 'dm')"
+            v-for="room in directMessages"
             :key="room.room_id"
             type="button"
             class="flex w-full items-center gap-2 rounded-lg p-2 text-left hover:bg-sky-700 hover:text-white"
@@ -93,6 +101,7 @@
               alt=""
               referrerpolicy="no-referrer"
             >
+
             <span
               v-else
               class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200 font-bold text-slate-800"
@@ -107,7 +116,7 @@
           </button>
 
           <p
-            v-if="!roomsLoading && !rooms.some(room => room.type === 'dm')"
+            v-if="!roomsLoading && directMessages.length === 0"
             class="text-sm"
           >
             No direct messages yet.
@@ -122,6 +131,38 @@
         <DmInvitations @accepted="handleInvitationAccepted" />
       </aside>
     </div>
+
+    <dialog
+      ref="dmDialog"
+      class="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl bg-slate-900 p-6 text-slate-100 shadow-xl backdrop:bg-black/60"
+      aria-labelledby="dm-dialog-title"
+      @close="selectedDmUser = null"
+    >
+      <header class="mb-4 flex items-center justify-between gap-3">
+        <h2
+          id="dm-dialog-title"
+          class="min-w-0 break-words font-bold"
+        >
+          Invite {{ selectedDmUser?.username }} to a DM
+        </h2>
+
+        <button
+          type="button"
+          class="shrink-0 rounded px-2 py-1 hover:bg-slate-700"
+          aria-label="Close DM invitation"
+          @click="closeDmDialog"
+        >
+          ✕
+        </button>
+      </header>
+
+      <DmInvitationForm
+        v-if="selectedDmUser"
+        :key="selectedDmUser.user_id"
+        :person="selectedDmUser"
+        @close="closeDmDialog"
+      />
+    </dialog>
   </div>
 
   <p v-else>
@@ -130,16 +171,11 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { io } from 'socket.io-client';
 
-import RoomConversation from '../components/RoomConversation.vue';
-
-//Hardcoded for now, before a room selector is added into the UI
-//const selectedRoom = { room_id: '1', title: 'General' };
-
-console.log('ChatRoom.vue loaded');
 import { useAuth } from '../composables/useAuth';
+import RoomConversation from '../components/RoomConversation.vue';
 import ChooseUsername from '../components/ChooseUsername.vue';
 import UserSearch from '../components/UserSearch.vue';
 import DmInvitationForm from '../components/DmInvitationForm.vue';
@@ -151,52 +187,40 @@ const rooms = ref([]);
 const selectedRoom = ref(null);
 const roomsLoading = ref(false);
 const roomsError = ref('');
+
 const selectedDmUser = ref(null);
 const dmActionError = ref('');
 const findingDmUser = ref(false);
+const dmDialog = ref(null);
 
-async function startDm(username) {
-  if (!username || findingDmUser.value) return;
+const generalRooms = computed(() =>
+  rooms.value.filter(room => room.type === 'general'),
+);
 
-  const normalized = username.toLowerCase();
+const directMessages = computed(() =>
+  rooms.value.filter(room => room.type === 'dm'),
+);
 
-  if (normalized === user.value?.username?.toLowerCase()) return;
+const dmUsernames = computed(() =>
+  directMessages.value.map(room => room.name),
+);
 
-  dmActionError.value = '';
+function roomStorageKey() {
+  const username = user.value?.username;
 
-  const existingRoom = rooms.value.find(
-    room =>
-      room.type === 'dm' &&
-      room.name?.toLowerCase() === normalized,
-  );
-
-  if (existingRoom) {
-    selectedDmUser.value = null;
-    selectedRoom.value = existingRoom;
-    return;
-  }
-
-  findingDmUser.value = true;
-
-  try {
-    const response = await fetch(
-      `/api/dms/user?username=${encodeURIComponent(username)}`,
-      { credentials: 'include' },
-    );
-
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || 'Could not find that user.');
-    }
-
-    selectedDmUser.value = await response.json();
-  } catch (err) {
-    dmActionError.value = err.message;
-  } finally {
-    findingDmUser.value = false;
-  }
+  return username
+    ? `chat:last-room:${username.toLowerCase()}`
+    : null;
 }
 
+function readSavedRoomId() {
+  try {
+    const key = roomStorageKey();
+    return key ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
 
 async function loadRooms() {
   roomsLoading.value = true;
@@ -213,11 +237,14 @@ async function loadRooms() {
 
     rooms.value = await response.json();
 
+    const preferredRoomId =
+      selectedRoom.value?.room_id ?? readSavedRoomId();
+
     selectedRoom.value =
       rooms.value.find(
-        room => String(room.room_id) === String(selectedRoom.value?.room_id),
+        room => String(room.room_id) === String(preferredRoomId),
       )
-      ?? rooms.value.find(room => room.type === 'general')
+      ?? generalRooms.value[0]
       ?? rooms.value[0]
       ?? null;
   } catch (err) {
@@ -238,12 +265,88 @@ async function handleInvitationAccepted(roomId) {
   if (acceptedRoom) selectedRoom.value = acceptedRoom;
 }
 
+async function openDmDialog(person) {
+  selectedDmUser.value = person;
+
+  await nextTick();
+
+  const dialog = dmDialog.value;
+
+  if (dialog && !dialog.open) {
+    dialog.showModal();
+  }
+}
+
+function closeDmDialog() {
+  dmDialog.value?.close();
+  selectedDmUser.value = null;
+}
+
+async function startDm(username) {
+  if (!username || findingDmUser.value) return;
+
+  const normalized = username.toLowerCase();
+
+  if (normalized === user.value?.username?.toLowerCase()) return;
+
+  dmActionError.value = '';
+
+  const existingRoom = directMessages.value.find(
+    room => room.name?.toLowerCase() === normalized,
+  );
+
+  if (existingRoom) {
+    closeDmDialog();
+    selectedRoom.value = existingRoom;
+    return;
+  }
+
+  findingDmUser.value = true;
+
+  try {
+    const response = await fetch(
+      `/api/dms/user?username=${encodeURIComponent(username)}`,
+      { credentials: 'include' },
+    );
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Could not find that user.');
+    }
+
+    await openDmDialog(await response.json());
+  } catch (err) {
+    dmActionError.value = err.message;
+  } finally {
+    findingDmUser.value = false;
+  }
+}
+
+
+watch(
+  () => selectedRoom.value?.room_id,
+  roomId => {
+    if (roomId == null) return;
+
+    try {
+      const key = roomStorageKey();
+
+      if (key) {
+        localStorage.setItem(key, String(roomId));
+      }
+    } catch {
+
+    }
+  },
+);
+
 watch(
   () => Boolean(user.value?.username),
   (hasUsername, _previous, onCleanup) => {
     if (!hasUsername) {
       rooms.value = [];
       selectedRoom.value = null;
+      selectedDmUser.value = null;
       return;
     }
 
@@ -259,7 +362,10 @@ watch(
     notificationSocket.on('rooms:changed', loadRooms);
 
     notificationSocket.on('connect_error', err => {
-      console.error('Notification socket could not connect:', err.message);
+      console.error(
+        'Notification socket could not connect:',
+        err.message,
+      );
     });
 
     onCleanup(() => {
