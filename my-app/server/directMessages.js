@@ -1,7 +1,7 @@
 import { pool } from "./db.js";
 import express from "express";
 
-export function registerDirectMessageRoutes(app) {
+export function registerDirectMessageRoutes(app, io) {
   app.get("/api/dms/user", async (req, res) => {
     const userId = req.session?.userId;
 
@@ -292,11 +292,11 @@ export function registerDirectMessageRoutes(app) {
     }
   });
 
-    app.get('/api/dms/invitations', async (req, res) => {
+  app.get("/api/dms/invitations", async (req, res) => {
     const userId = req.session?.userId;
 
     if (userId == null) {
-      return res.status(401).json({ error: 'Not signed in.' });
+      return res.status(401).json({ error: "Not signed in." });
     }
 
     try {
@@ -319,22 +319,22 @@ export function registerDirectMessageRoutes(app) {
 
       return res.json(result.rows);
     } catch (error) {
-      console.error('Could not load invitations:', error.message);
+      console.error("Could not load invitations:", error.message);
 
       return res.status(500).json({
-        error: 'Could not load invitations.',
+        error: "Could not load invitations.",
       });
     }
   });
 
-    app.post(
-    '/api/dms/invitations/:roomId/respond',
+  app.post(
+    "/api/dms/invitations/:roomId/respond",
     express.json(),
     async (req, res) => {
       const userId = req.session?.userId;
 
       if (userId == null) {
-        return res.status(401).json({ error: 'Not signed in.' });
+        return res.status(401).json({ error: "Not signed in." });
       }
 
       const roomId = req.params.roomId;
@@ -344,12 +344,12 @@ export function registerDirectMessageRoutes(app) {
         !/^[1-9]\d{0,18}$/.test(roomId) ||
         BigInt(roomId) > 9223372036854775807n
       ) {
-        return res.status(400).json({ error: 'Invalid room ID.' });
+        return res.status(400).json({ error: "Invalid room ID." });
       }
 
-      if (decision !== 'accepted' && decision !== 'declined') {
+      if (decision !== "accepted" && decision !== "declined") {
         return res.status(400).json({
-          error: 'Choose accepted or declined.',
+          error: "Choose accepted or declined.",
         });
       }
 
@@ -359,7 +359,7 @@ export function registerDirectMessageRoutes(app) {
       try {
         db = await pool.connect();
 
-        await db.query('BEGIN');
+        await db.query("BEGIN");
         transactionOpen = true;
 
         const invitationResult = await db.query(
@@ -378,17 +378,17 @@ export function registerDirectMessageRoutes(app) {
         const invitation = invitationResult.rows[0];
 
         if (!invitation) {
-          await db.query('ROLLBACK');
+          await db.query("ROLLBACK");
           transactionOpen = false;
 
           return res.status(404).json({
-            error: 'Invitation not found.',
+            error: "Invitation not found.",
           });
         }
 
         // Repeating the same decision is safe and creates no new message.
         if (invitation.status === decision) {
-          await db.query('COMMIT');
+          await db.query("COMMIT");
           transactionOpen = false;
 
           return res.json({
@@ -398,35 +398,31 @@ export function registerDirectMessageRoutes(app) {
           });
         }
 
-        if (invitation.status !== 'pending') {
-          await db.query('ROLLBACK');
+        if (invitation.status !== "pending") {
+          await db.query("ROLLBACK");
           transactionOpen = false;
 
           return res.status(409).json({
-            error: 'This invitation has already been answered.',
+            error: "This invitation has already been answered.",
           });
         }
 
-        if (decision === 'accepted') {
+        if (decision === "accepted") {
           const membershipsResult = await db.query(
             `UPDATE memberships
              SET membership_active = TRUE
              WHERE room_id = $1
                AND user_id IN ($2, $3)
              RETURNING membership_id, user_id`,
-            [
-              roomId,
-              invitation.sender_id,
-              invitation.recipient_id,
-            ],
+            [roomId, invitation.sender_id, invitation.recipient_id],
           );
 
           if (membershipsResult.rows.length !== 2) {
-            throw new Error('DM must have memberships for both participants.');
+            throw new Error("DM must have memberships for both participants.");
           }
 
           const senderMembership = membershipsResult.rows.find(
-            membership =>
+            (membership) =>
               String(membership.user_id) === String(invitation.sender_id),
           );
 
@@ -457,8 +453,14 @@ export function registerDirectMessageRoutes(app) {
           [decision, roomId],
         );
 
-        await db.query('COMMIT');
+        await db.query("COMMIT");
         transactionOpen = false;
+
+        if (decision === "accepted") {
+          io.to(`user:${invitation.sender_id}`)
+            .to(`user:${invitation.recipient_id}`)
+            .emit("rooms:changed");
+        }
 
         return res.json({
           room_id: roomId,
@@ -468,16 +470,16 @@ export function registerDirectMessageRoutes(app) {
       } catch (error) {
         if (db && transactionOpen) {
           try {
-            await db.query('ROLLBACK');
+            await db.query("ROLLBACK");
           } catch (rollbackError) {
-            console.error('Could not roll back DM:', rollbackError.message);
+            console.error("Could not roll back DM:", rollbackError.message);
           }
         }
 
-        console.error('Could not respond to invitation:', error.message);
+        console.error("Could not respond to invitation:", error.message);
 
         return res.status(500).json({
-          error: 'Could not respond to the invitation.',
+          error: "Could not respond to the invitation.",
         });
       } finally {
         db?.release();
