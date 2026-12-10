@@ -191,6 +191,9 @@ async function sendMessage() {
       'Could not confirm the send. Check the room before retrying.';
   } finally {
     sending.value = false;
+
+    await nextTick();
+    draftInput.value?.focus({ PreventScroll: true });
   }
 }
 
