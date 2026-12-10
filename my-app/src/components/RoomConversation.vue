@@ -15,20 +15,38 @@ const emit = defineEmits(['dm-request']);
 const messages = ref([]);
 const loading = ref(true);
 const error = ref('');
-
 const draft = ref('');
 const sending = ref(false);
 const sendError = ref('');
-
 const replyingTo = ref(null);
 const openMenuId = ref(null);
 const draftInput = ref(null);
 const contextMessageId = ref(null);
 const jumping = ref(false);
 const jumpError = ref('');
+const messageList = ref(null);
 
 function formatDate(value) {
   return new Date(value).toLocaleString();
+}
+
+function isAtBottom() {
+  const list = messageList.value;
+  if (!list) return true;
+
+  const distanceFromBottom =
+    list.scrollHeight - list.scrollTop - list.clientHeight;
+
+  return distanceFromBottom <= 40;
+}
+
+async function scrollToBottom() {
+  await nextTick();
+
+  const list = messageList.value;
+  if (!list) return;
+
+  list.scrollTop = list.scrollHeight;
 }
 
 async function loadMessages() {
@@ -57,7 +75,17 @@ async function loadMessages() {
       throw new Error(`Message request failed (${response.status})`);
     }
 
-    messages.value = await response.json();
+    const incomingMessages = await response.json();
+
+    const followLatest =
+      !contextMessageId.value && isAtBottom();
+
+    messages.value = incomingMessages;
+    loading.value = false;
+
+    if (followLatest) {
+      await scrollToBottom();
+    }
 
     if (replyingTo.value) {
       const original = messages.value.find(
@@ -85,13 +113,13 @@ function toggleMenu(messageId) {
 
 function canContact(message) {
   return (
+    props.roomType === 'general' &&
     !message.deleted_at &&
     Boolean(message.username) &&
     Boolean(props.currentUsername) &&
     message.username.toLowerCase() !== props.currentUsername.toLowerCase()
   );
 }
-
 function dmActionLabel(message) {
   const hasDm = props.dmUsernames.some(
     username =>
@@ -229,10 +257,15 @@ async function jumpToMessage(messageId) {
   }
 }
 
-function returnToLatest() {
+async function returnToLatest() {
   contextMessageId.value = null;
   jumpError.value = '';
-  loadMessages();
+
+  await loadMessages();
+
+  if (!error.value && contextMessageId.value === null) {
+    await scrollToBottom();
+  }
 }
 
 let socket;
@@ -272,7 +305,11 @@ onUnmounted(() => {
     <p v-else-if="error" role="alert">{{ error }}</p>
     <p v-else-if="messages.length === 0">No messages yet.</p>
 
-    <ul v-else>
+    <ul
+      v-else
+      ref="messageList"
+      class="max-h-[60vh] overflow-y-auto"
+    >
       <li v-for="message in messages" :key="message.message_id" :id="messageElementId(message.message_id)"
         tabindex="-1">
         <header>
