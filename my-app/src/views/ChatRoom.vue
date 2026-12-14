@@ -41,7 +41,8 @@
       <main class="min-w-0">
         <RoomConversation v-if="selectedRoom" :key="selectedRoom.room_id" :room-id="String(selectedRoom.room_id)"
           :room-type="selectedRoom.type" :title="selectedRoom.name || 'Direct message'"
-          :current-username="user.username" :dm-usernames="dmUsernames" @dm-request="startDm" />
+          :current-username="user.username" :dm-usernames="dmUsernames" @dm-request="startDm"
+          @forward-request="openForwardDialog" />
 
         <p v-else-if="!roomsLoading">Select a conversation.</p>
       </main>
@@ -106,6 +107,63 @@
       <DmInvitationForm v-if="selectedDmUser" :key="selectedDmUser.user_id" :person="selectedDmUser"
         @close="closeDmDialog" />
     </dialog>
+    <dialog ref="forwardDialog"
+      class="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl bg-slate-900 p-6 text-slate-100 shadow-xl backdrop:bg-black/60"
+      aria-labelledby="forward-dialog-title" @close="forwardSource = null; forwardDestinationIds = []"
+      @cancel="forwarding && $event.preventDefault()">
+      <header class="mb-4 flex items-center justify-between gap-3">
+        <h2 id="forward-dialog-title" class="font-bold">
+          Forward message
+        </h2>
+
+        <button type="button" class="rounded px-2 py-1 hover:bg-slate-700" aria-label="Close forwarding"
+          :disabled="forwarding" @click="closeForwardDialog">
+          ✕
+        </button>
+      </header>
+
+      <template v-if="forwardSource">
+        <p class="mb-4 max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-slate-800 p-3">
+          {{ forwardSource.content }}
+        </p>
+
+        <p class="mb-3 text-sm">Choose destinations:</p>
+
+        <ul class="max-h-60 space-y-2 overflow-y-auto">
+          <li v-for="room in forwardDestinations" :key="room.room_id">
+            <label class="flex cursor-pointer items-center gap-3 rounded-lg p-2 hover:bg-slate-800">
+              <input v-model="forwardDestinationIds" type="checkbox" :value="String(room.room_id)"
+                class="h-4 w-4 accent-sky-500" :disabled="forwarding">
+
+              <span class="min-w-0 break-words">
+                {{ room.type === 'general' ? '#' : 'DM:' }}
+                {{ room.name || 'Direct message' }}
+              </span>
+            </label>
+          </li>
+        </ul>
+
+        <p v-if="!forwardDestinations.length" class="text-sm">
+          No available destinations.
+        </p>
+
+        <p class="mt-4 text-sm">
+          Selected: {{ forwardDestinationIds.length }}
+        </p>
+
+        <p v-if="forwardError" class="mt-3 text-sm text-red-400" role="alert">
+          {{ forwardError }}
+        </p>
+
+        <div class="mt-4 flex justify-end">
+          <button type="button"
+            class="rounded-lg bg-sky-700 px-4 py-2 font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="forwarding || forwardDestinationIds.length === 0" @click="forwardMessage">
+            {{ forwarding ? 'Forwarding…' : 'Forward' }}
+          </button>
+        </div>
+      </template>
+    </dialog>
   </div>
 
   <p v-else>
@@ -129,6 +187,11 @@ const router = useRouter();
 const loggingOut = ref(false);
 const logoutError = ref('');
 const dmInvitations = ref(null);
+const forwardDialog = ref(null);
+const forwardSource = ref(null);
+const forwardDestinationIds = ref([]);
+const forwarding = ref(false);
+const forwardError = ref('');
 
 async function handleLogout() {
   if (loggingOut.value) return;
@@ -170,6 +233,16 @@ const directMessages = computed(() =>
 
 const dmUsernames = computed(() =>
   directMessages.value.map(room => room.name),
+);
+
+const forwardDestinations = computed(() =>
+  rooms.value.filter(room =>
+    room.type === 'dm' ||
+    (
+      forwardSource.value?.roomType === 'general' &&
+      room.type === 'general'
+    ),
+  ),
 );
 
 function roomStorageKey() {
@@ -289,6 +362,73 @@ async function startDm(username) {
   }
 }
 
+async function openForwardDialog(message) {
+  if (message.deleted_at || !selectedRoom.value) return;
+
+  forwardSource.value = {
+    roomId: String(selectedRoom.value.room_id),
+    roomType: selectedRoom.value.type,
+    messageId: String(message.message_id),
+    content: message.content,
+  };
+
+  forwardDestinationIds.value = [];
+  forwardError.value = '';
+
+  await nextTick();
+  forwardDialog.value?.showModal();
+}
+
+function closeForwardDialog() {
+  if (!forwarding.value) {
+    forwardDialog.value?.close();
+  }
+}
+
+async function forwardMessage() {
+  if (
+    forwarding.value ||
+    !forwardSource.value ||
+    forwardDestinationIds.value.length === 0
+  ) {
+    return;
+  }
+
+  const source = forwardSource.value;
+  const destinationIds = [...forwardDestinationIds.value];
+
+  forwarding.value = true;
+  forwardError.value = '';
+
+  try {
+    const response = await fetch(
+      `/api/rooms/${source.roomId}/messages/${source.messageId}/forward`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          destination_room_ids: destinationIds,
+        }),
+      },
+    );
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+
+      forwardError.value =
+        data.error || 'Could not forward the message.';
+      return;
+    }
+
+    forwardDialog.value?.close();
+  } catch {
+    forwardError.value =
+      'Could not confirm forwarding. Check the destination rooms before retrying.';
+  } finally {
+    forwarding.value = false;
+  }
+}
 
 watch(
   () => selectedRoom.value?.room_id,

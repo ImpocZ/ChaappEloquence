@@ -120,6 +120,7 @@ export function registerMessageRoutes(app, io) {
              END AS content,
              messages.created_at,
              messages.deleted_at,
+             messages.is_forwarded,
              messages.reply_to_message_id,
              users.username,
              users.avatar_url AS avatar,
@@ -247,6 +248,7 @@ export function registerMessageRoutes(app, io) {
              END AS content,
              context.created_at,
              context.deleted_at,
+             context.is_forwarded,
              context.reply_to_message_id,
              users.username,
              users.avatar_url AS avatar,
@@ -351,4 +353,115 @@ export function registerMessageRoutes(app, io) {
       });
     }
   });
+  app.post(
+    "/api/rooms/:roomId/messages/:messageId/forward",
+    express.json(),
+    async (req, res) => {
+      const userId = req.session?.userId;
+      const { roomId, messageId } = req.params;
+      const submittedRooms = req.body?.destination_room_ids;
+
+      if (userId == null) {
+        return res.status(401).json({ error: "Not signed in." });
+      }
+
+      if (!isValidId(roomId) || !isValidId(messageId)) {
+        return res.status(400).json({
+          error: "Invalid source room or message ID.",
+        });
+      }
+
+      if (
+        !Array.isArray(submittedRooms) ||
+        submittedRooms.length === 0 ||
+        !submittedRooms.every(isValidId)
+      ) {
+        return res.status(400).json({
+          error: "Choose destination rooms using string IDs.",
+        });
+      }
+
+      const destinationIds = [...new Set(submittedRooms)];
+
+      try {
+        const result = await pool.query(
+          `WITH source AS (
+           SELECT original.content, source_room.type
+           FROM messages AS original
+           JOIN memberships AS author
+             ON author.membership_id = original.membership_id
+           JOIN rooms AS source_room
+             ON source_room.room_id = author.room_id
+           JOIN memberships AS viewer
+             ON viewer.room_id = source_room.room_id
+           JOIN users AS forwarding_user
+             ON forwarding_user.user_id = viewer.user_id
+           WHERE original.message_id = $3
+             AND source_room.room_id = $2
+             AND viewer.user_id = $1
+             AND viewer.membership_active = TRUE
+             AND forwarding_user.username IS NOT NULL
+             AND original.deleted_at IS NULL
+             AND original.content IS NOT NULL
+         ),
+         destinations AS (
+           SELECT member.membership_id, destination.room_id
+           FROM memberships AS member
+           JOIN rooms AS destination
+             ON destination.room_id = member.room_id
+           WHERE member.user_id = $1
+             AND member.membership_active = TRUE
+             AND destination.room_id = ANY($4::bigint[])
+             AND (
+               destination.type = 'dm'
+               OR (
+                 destination.type = 'general'
+                 AND EXISTS (
+                   SELECT 1 FROM source WHERE type = 'general'
+                 )
+               )
+             )
+         )
+         INSERT INTO messages (
+           membership_id,
+           content,
+           is_forwarded,
+           reply_to_message_id
+         )
+         SELECT
+           destinations.membership_id,
+           source.content,
+           TRUE,
+           NULL
+         FROM source
+         CROSS JOIN destinations
+         WHERE (SELECT count(*) FROM destinations)
+               = cardinality($4::bigint[])
+         RETURNING message_id, membership_id`,
+          [userId, roomId, messageId, destinationIds],
+        );
+
+        if (result.rows.length === 0) {
+          return res.status(403).json({
+            error:
+              "The source message is unavailable or a destination is not allowed.",
+          });
+        }
+
+        for (const destinationId of destinationIds) {
+          io.to(`room:${destinationId}`).emit("messages:changed");
+        }
+
+        return res.status(201).json({
+          forwarded_count: result.rows.length,
+        });
+      } catch (error) {
+        console.error("Could not forward message:", error.message);
+
+        return res.status(500).json({
+          error: "Could not forward the message.",
+        });
+      }
+    },
+  );
 }

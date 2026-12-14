@@ -10,7 +10,7 @@ const props = defineProps({
   dmUsernames: { type: Array, default: () => [] },
 });
 
-const emit = defineEmits(['dm-request']);
+const emit = defineEmits(['dm-request', 'forward-request']);
 
 const messages = ref([]);
 const loading = ref(true);
@@ -138,9 +138,16 @@ function requestDm(message) {
   emit('dm-request', message.username);
 }
 
+function requestForward(message) {
+  if (message.deleted_at || sending.value) return;
+
+  openMenuId.value = null;
+  emit('forward-request', message);
+}
+
 async function deleteMessage(message) {
   if (!message.is_own || message.deleted_at || deleting.value) return;
-  
+
   if (!window.confirm('Delete this message?')) return;
 
   deleting.value = true;
@@ -385,6 +392,10 @@ onUnmounted(() => {
                 :disabled="sending" @click="selectReply(message)">
                 Reply
               </button>
+              <button type="button" class="rounded px-3 py-2 text-left hover:bg-sky-700 hover:text-white"
+                :disabled="sending" @click="requestForward(message)">
+                Forward
+              </button>
               <button v-if="message.is_own" type="button"
                 class="rounded px-3 py-2 text-left text-red-500 hover:bg-red-900 hover:text-white disabled:opacity-50"
                 :disabled="deleting" @click="deleteMessage(message)">
@@ -417,7 +428,18 @@ onUnmounted(() => {
             </button>
           </blockquote>
 
-          <p>{{ message.content }}</p>
+          <div :class="{
+            'my-2 rounded-lg border-l-4 border-sky-500 bg-sky-500/10 p-3':
+              message.is_forwarded,
+          }">
+            <p v-if="message.is_forwarded" class="mb-1 text-xs font-semibold text-sky-500">
+              Sent forward
+            </p>
+
+            <p class="whitespace-pre-wrap break-words">
+              {{ message.content }}
+            </p>
+          </div>
         </template>
 
         <time :datetime="message.created_at">
