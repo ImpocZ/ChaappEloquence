@@ -80,6 +80,9 @@ async function respond(decision) {
 }
 
 onMounted(loadInvitations);
+defineExpose({
+  refresh: loadInvitations,
+});
 </script>
 
 <template>
@@ -97,13 +100,13 @@ onMounted(loadInvitations);
         Requests ({{ invitations.length }})
       </h2>
 
-      <button
+      <button v-if="error"
         type="button"
         class="rounded px-2 py-1 text-xs hover:bg-yellow-200 disabled:opacity-50"
         :disabled="loading || busy"
         @click="loadInvitations"
       >
-        Refresh
+        Retry
       </button>
     </header>
 

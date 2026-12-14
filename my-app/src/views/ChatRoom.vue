@@ -85,7 +85,7 @@
       </aside>
 
       <aside class="min-w-0 2xl:absolute 2xl:left-full 2xl:top-0 2xl:ml-6 2xl:w-48" aria-label="DM invitations">
-        <DmInvitations @accepted="handleInvitationAccepted" />
+        <DmInvitations ref="dmInvitations" @accepted="handleInvitationAccepted" />
       </aside>
     </div>
 
@@ -126,9 +126,9 @@ import DmInvitations from '../components/DmInvitations.vue';
 
 const { user, loading, error, logout } = useAuth();
 const router = useRouter();
-
 const loggingOut = ref(false);
 const logoutError = ref('');
+const dmInvitations = ref(null);
 
 async function handleLogout() {
   if (loggingOut.value) return;
@@ -307,6 +307,10 @@ watch(
   },
 );
 
+function refreshInvitations() {
+  dmInvitations.value?.refresh();
+}
+
 watch(
   () => Boolean(user.value?.username),
   (hasUsername, _previous, onCleanup) => {
@@ -327,6 +331,9 @@ watch(
 
     notificationSocket.on('user:ready', loadRooms);
     notificationSocket.on('rooms:changed', loadRooms);
+
+    notificationSocket.on('user:ready', refreshInvitations);
+    notificationSocket.on('invitations:changed', refreshInvitations);
 
     notificationSocket.on('connect_error', err => {
       console.error(
