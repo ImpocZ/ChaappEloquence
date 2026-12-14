@@ -25,6 +25,8 @@ const contextMessageId = ref(null);
 const jumping = ref(false);
 const jumpError = ref('');
 const messageList = ref(null);
+const deleting = ref(false);
+const deleteError = ref('');
 
 function formatDate(value) {
   return new Date(value).toLocaleString();
@@ -134,6 +136,37 @@ function requestDm(message) {
 
   openMenuId.value = null;
   emit('dm-request', message.username);
+}
+
+async function deleteMessage(message) {
+  if (!message.is_own || message.deleted_at || deleting.value) return;
+  
+  if (!window.confirm('Delete this message?')) return;
+
+  deleting.value = true;
+  deleteError.value = '';
+  openMenuId.value = null;
+
+  try {
+    const response = await fetch(
+      `/api/rooms/${props.roomId}/messages/${message.message_id}`,
+      {
+        method: 'DELETE',
+        credentials: 'include',
+      },
+    );
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Could not delete the message.');
+    }
+
+    await loadMessages();
+  } catch (err) {
+    deleteError.value = err.message;
+  } finally {
+    deleting.value = false;
+  }
 }
 
 async function selectReply(message) {
@@ -297,6 +330,9 @@ onUnmounted(() => {
 <template>
   <section @keydown.esc="openMenuId = null">
     <h2>{{ props.title }}</h2>
+    <p v-if="deleteError" class="text-red-500" role="alert">
+      {{ deleteError }}
+    </p>
 
     <button v-if="contextMessageId" type="button" :disabled="jumping" @click="returnToLatest">
       Back to latest messages
@@ -308,11 +344,7 @@ onUnmounted(() => {
     <p v-else-if="error" role="alert">{{ error }}</p>
     <p v-else-if="messages.length === 0">No messages yet.</p>
 
-    <ul
-      v-else
-      ref="messageList"
-      class="max-h-[60vh] overflow-y-auto"
-    >
+    <ul v-else ref="messageList" class="max-h-[60vh] overflow-y-auto">
       <li v-for="message in messages" :key="message.message_id" :id="messageElementId(message.message_id)"
         tabindex="-1">
         <header>
@@ -352,6 +384,11 @@ onUnmounted(() => {
               <button type="button" class="rounded px-3 py-2 text-left hover:bg-sky-700 hover:text-white"
                 :disabled="sending" @click="selectReply(message)">
                 Reply
+              </button>
+              <button v-if="message.is_own" type="button"
+                class="rounded px-3 py-2 text-left text-red-500 hover:bg-red-900 hover:text-white disabled:opacity-50"
+                :disabled="deleting" @click="deleteMessage(message)">
+                Delete
               </button>
 
               <button v-if="canContact(message)" type="button"

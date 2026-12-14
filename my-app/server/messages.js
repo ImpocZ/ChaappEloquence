@@ -1,56 +1,49 @@
 // messages.js
-import express from 'express';
-import { pool } from './db.js';
+import express from "express";
+import { pool } from "./db.js";
 
 function isValidId(value) {
   return (
-    typeof value === 'string' &&
+    typeof value === "string" &&
     /^[1-9]\d{0,18}$/.test(value) &&
     BigInt(value) <= 9223372036854775807n
   );
 }
 
 export function registerMessageRoutes(app, io) {
-  app.post(
-    '/api/rooms/:roomId/messages',
-    express.json(),
-    async (req, res) => {
-      const userId = req.session?.userId;
+  app.post("/api/rooms/:roomId/messages", express.json(), async (req, res) => {
+    const userId = req.session?.userId;
 
-      if (userId == null) {
-        return res.status(401).json({ error: 'Not signed in.' });
-      }
+    if (userId == null) {
+      return res.status(401).json({ error: "Not signed in." });
+    }
 
-      const roomId = req.params.roomId;
+    const roomId = req.params.roomId;
 
-      if (!isValidId(roomId)) {
-        return res.status(400).json({ error: 'Invalid room ID.' });
-      }
+    if (!isValidId(roomId)) {
+      return res.status(400).json({ error: "Invalid room ID." });
+    }
 
-      const content = typeof req.body?.content === 'string'
-        ? req.body.content.trim()
-        : '';
+    const content =
+      typeof req.body?.content === "string" ? req.body.content.trim() : "";
 
-      if (content.length === 0) {
-        return res.status(400).json({
-          error: 'Write a message before sending.',
-        });
-      }
+    if (content.length === 0) {
+      return res.status(400).json({
+        error: "Write a message before sending.",
+      });
+    }
 
-      const replyToMessageId = req.body?.reply_to_message_id ?? null;
+    const replyToMessageId = req.body?.reply_to_message_id ?? null;
 
-      if (
-        replyToMessageId !== null &&
-        !isValidId(replyToMessageId)
-      ) {
-        return res.status(400).json({
-          error: 'Invalid reply message ID. Supply it as a string.',
-        });
-      }
+    if (replyToMessageId !== null && !isValidId(replyToMessageId)) {
+      return res.status(400).json({
+        error: "Invalid reply message ID. Supply it as a string.",
+      });
+    }
 
-      try {
-        const result = await pool.query(
-          `INSERT INTO messages (
+    try {
+      const result = await pool.query(
+        `INSERT INTO messages (
              membership_id,
              content,
              reply_to_message_id
@@ -77,41 +70,40 @@ export function registerMessageRoutes(app, io) {
              )
            RETURNING message_id, membership_id, content,
                      created_at, reply_to_message_id, deleted_at`,
-          [content, userId, roomId, replyToMessageId]
-        );
+        [content, userId, roomId, replyToMessageId],
+      );
 
-        if (result.rows.length === 0) {
-          return res.status(403).json({
-            error:
-              'Sending requires a nickname, active room membership, ' +
-              'and, for replies, an available message in this room.',
-          });
-        }
-
-        io.to(`room:${roomId}`).emit('messages:changed');
-
-        return res.status(201).json(result.rows[0]);
-      } catch (error) {
-        console.error('Could not save message:', error.message);
-
-        return res.status(500).json({
-          error: 'Could not save message.',
+      if (result.rows.length === 0) {
+        return res.status(403).json({
+          error:
+            "Sending requires a nickname, active room membership, " +
+            "and, for replies, an available message in this room.",
         });
       }
-    }
-  );
 
-  app.get('/api/rooms/:roomId/messages', async (req, res) => {
+      io.to(`room:${roomId}`).emit("messages:changed");
+
+      return res.status(201).json(result.rows[0]);
+    } catch (error) {
+      console.error("Could not save message:", error.message);
+
+      return res.status(500).json({
+        error: "Could not save message.",
+      });
+    }
+  });
+
+  app.get("/api/rooms/:roomId/messages", async (req, res) => {
     const userId = req.session?.userId;
 
     if (userId == null) {
-      return res.status(401).json({ error: 'Not signed in.' });
+      return res.status(401).json({ error: "Not signed in." });
     }
 
     const roomId = req.params.roomId;
 
     if (!isValidId(roomId)) {
-      return res.status(400).json({ error: 'Invalid room ID.' });
+      return res.status(400).json({ error: "Invalid room ID." });
     }
 
     try {
@@ -169,41 +161,41 @@ export function registerMessageRoutes(app, io) {
          WHERE viewer.user_id = $1
            AND viewer.room_id = $2
            AND viewer.membership_active = TRUE`,
-        [userId, roomId]
+        [userId, roomId],
       );
 
       if (result.rows.length === 0) {
         return res.status(403).json({
-          error: 'Active room membership is required.',
+          error: "Active room membership is required.",
         });
       }
 
       const messages = result.rows
-        .filter(row => row.message_id !== null)
+        .filter((row) => row.message_id !== null)
         .reverse();
 
       return res.json(messages);
     } catch (error) {
-      console.error('Could not load messages:', error.message);
+      console.error("Could not load messages:", error.message);
 
       return res.status(500).json({
-        error: 'Could not load messages.',
+        error: "Could not load messages.",
       });
     }
   });
 
-    app.get(
-    '/api/rooms/:roomId/messages/:messageId/context',
+  app.get(
+    "/api/rooms/:roomId/messages/:messageId/context",
     async (req, res) => {
       const userId = req.session?.userId;
       const { roomId, messageId } = req.params;
 
       if (userId == null) {
-        return res.status(401).json({ error: 'Not signed in.' });
+        return res.status(401).json({ error: "Not signed in." });
       }
 
       if (!isValidId(roomId) || !isValidId(messageId)) {
-        return res.status(400).json({ error: 'Invalid room or message ID.' });
+        return res.status(400).json({ error: "Invalid room or message ID." });
       }
 
       try {
@@ -298,19 +290,65 @@ export function registerMessageRoutes(app, io) {
 
         if (result.rows.length === 0) {
           return res.status(404).json({
-            error: 'Message not found or room access unavailable.',
+            error: "Message not found or room access unavailable.",
           });
         }
 
         return res.json(result.rows);
       } catch (error) {
-        console.error('Could not load message context:', error.message);
+        console.error("Could not load message context:", error.message);
 
         return res.status(500).json({
-          error: 'Could not load the original message.',
+          error: "Could not load the original message.",
         });
       }
     },
   );
 
+  app.delete("/api/rooms/:roomId/messages/:messageId", async (req, res) => {
+    const userId = req.session?.userId;
+    const { roomId, messageId } = req.params;
+
+    if (userId == null) {
+      return res.status(401).json({ error: "Not signed in." });
+    }
+
+    if (!isValidId(roomId) || !isValidId(messageId)) {
+      return res.status(400).json({
+        error: "Invalid room or message ID.",
+      });
+    }
+
+    try {
+      const result = await pool.query(
+        `UPDATE messages AS message
+         SET deleted_at = COALESCE(message.deleted_at, now()),
+             content = NULL
+         FROM memberships AS author
+         WHERE author.membership_id = message.membership_id
+           AND author.user_id = $1
+           AND author.room_id = $2
+           AND author.membership_active = TRUE
+           AND message.message_id = $3
+         RETURNING message.message_id`,
+        [userId, roomId, messageId],
+      );
+
+      if (result.rows.length === 0) {
+        return res.status(404).json({
+          error: "Message not found or you cannot delete it.",
+        });
+      }
+
+      io.to(`room:${roomId}`).emit("messages:changed");
+
+      return res.status(204).end();
+    } catch (error) {
+      console.error("Could not delete message:", error.message);
+
+      return res.status(500).json({
+        error: "Could not delete the message.",
+      });
+    }
+  });
 }
