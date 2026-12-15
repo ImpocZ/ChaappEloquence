@@ -1,37 +1,45 @@
 // auth.js
-import express from 'express';
-import { pool } from './db.js';
+import express from "express";
+import { pool } from "./db.js";
 
 export function registerAuthRoutes(app, frontendOrigin) {
-  //Secrets with redirecturl for auth - github for now 
+  //Secrets with redirecturl for auth - github for now
   const client_id = process.env.GITHUB_CLIENT_ID;
   const client_secret = process.env.GITHUB_CLIENT_SECRET;
-  const redirect_uri = process.env.GITHUB_CALLBACK_URL ?? 'http://localhost:3001/callback';
+  const redirect_uri =
+    process.env.GITHUB_CALLBACK_URL ?? "http://localhost:3001/callback";
 
-
-  app.get('/auth/github', (req, res) => {
-    res.redirect(`https://github.com/login/oauth/authorize?client_id=${client_id}&redirect_uri=${redirect_uri}&scope=read:user`);
+  app.get("/auth/github", (req, res) => {
+    res.redirect(
+      `https://github.com/login/oauth/authorize?client_id=${client_id}&redirect_uri=${redirect_uri}&scope=read:user`,
+    );
   });
 
-  app.get('/callback', async (req, res) => {
+  app.get("/callback", async (req, res) => {
     const { code } = req.query;
 
     // Trade code for token
-    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ client_id, client_secret, code, redirect_uri }),
-    });
+    const tokenRes = await fetch(
+      "https://github.com/login/oauth/access_token",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ client_id, client_secret, code, redirect_uri }),
+      },
+    );
     const { access_token } = await tokenRes.json();
 
     // Get the user
-    const userRes = await fetch('https://api.github.com/user', {
-        headers: { Authorization: `token ${access_token}` },
+    const userRes = await fetch("https://api.github.com/user", {
+      headers: { Authorization: `token ${access_token}` },
     });
     const user = await userRes.json();
 
     if (!userRes.ok || user.id == null) {
-      return res.status(502).send('Could not load your GitHub profile.');
+      return res.status(502).send("Could not load your GitHub profile.");
     }
 
     const githubId = String(user.id);
@@ -41,13 +49,13 @@ export function registerAuthRoutes(app, frontendOrigin) {
       const db = await pool.connect();
 
       try {
-        await db.query('BEGIN');
+        await db.query("BEGIN");
 
         const accountResult = await db.query(
           `SELECT user_id
           FROM auth_accounts
           WHERE provider = 'github' AND provider_user_id = $1`,
-          [githubId]
+          [githubId],
         );
 
         if (accountResult.rows.length > 0) {
@@ -57,7 +65,7 @@ export function registerAuthRoutes(app, frontendOrigin) {
             `INSERT INTO users (avatar_url)
             VALUES ($1)
             RETURNING user_id`,
-            [user.avatar_url]
+            [user.avatar_url],
           );
 
           userId = userResult.rows[0].user_id;
@@ -65,42 +73,49 @@ export function registerAuthRoutes(app, frontendOrigin) {
           await db.query(
             `INSERT INTO auth_accounts (user_id, provider, provider_user_id)
             VALUES ($1, 'github', $2)`,
-            [userId, githubId]
+            [userId, githubId],
           );
         }
-        
+
         await db.query(
           `INSERT INTO memberships (user_id, room_id)
           SELECT $1, room_id
           FROM rooms
           WHERE type = 'general'
           ON CONFLICT (user_id, room_id) DO NOTHING`,
-          [userId]
+          [userId],
         );
 
-        await db.query('COMMIT');
+        await db.query("COMMIT");
       } catch (error) {
-        await db.query('ROLLBACK');
+        await db.query("ROLLBACK");
         throw error;
       } finally {
         db.release();
       }
     } catch (error) {
-      console.error('Could not save GitHub sign-in:', error.message);
-      return res.status(500).send('Could not complete sign-in. Please try again.');
+      console.error("Could not save GitHub sign-in:", error.message);
+      return res
+        .status(500)
+        .send("Could not complete sign-in. Please try again.");
     }
 
     req.session.userId = userId;
-    console.log('Signed in as app user:', userId);
-      // Store in session
-      res.redirect(`${frontendOrigin}/chat`);
+    console.log("Signed in as app user:", userId);
+    // Store in session
+    res.redirect(`${frontendOrigin}/chat`);
   });
 
-  app.get('/api/me', async (req, res) => {
+  app.post("/api/logout", (req, res) => {
+    req.session = null;
+    res.status(204).end();
+  });
+
+  app.get("/api/me", async (req, res) => {
     const userId = req.session?.userId;
 
     if (userId == null) {
-      return res.status(401).json({ error: 'not authed' });
+      return res.status(401).json({ error: "not authed" });
     }
 
     try {
@@ -108,14 +123,14 @@ export function registerAuthRoutes(app, frontendOrigin) {
         `SELECT username, avatar_url
         FROM users
         WHERE user_id = $1`,
-        [userId]
+        [userId],
       );
 
       const profile = result.rows[0];
 
       if (!profile) {
         req.session = null;
-        return res.status(401).json({ error: 'not authed' });
+        return res.status(401).json({ error: "not authed" });
       }
 
       return res.json({
@@ -123,26 +138,25 @@ export function registerAuthRoutes(app, frontendOrigin) {
         avatar: profile.avatar_url,
       });
     } catch (error) {
-      console.error('Could not load chat profile:', error.message);
-      return res.status(500).json({ error: 'Could not load chat profile.' });
+      console.error("Could not load chat profile:", error.message);
+      return res.status(500).json({ error: "Could not load chat profile." });
     }
   });
 
-  app.post('/api/me/username', express.json(), async (req, res) => {
+  app.post("/api/me/username", express.json(), async (req, res) => {
     const userId = req.session?.userId;
 
     if (userId == null) {
-      return res.status(401).json({ error: 'Not signed in.' });
+      return res.status(401).json({ error: "Not signed in." });
     }
 
     const submittedUsername = req.body?.username;
-    const username = typeof submittedUsername === 'string'
-      ? submittedUsername.trim()
-      : '';
+    const username =
+      typeof submittedUsername === "string" ? submittedUsername.trim() : "";
 
     if (username.length === 0 || username.length > 30) {
       return res.status(400).json({
-        error: 'Choose a username between 1 and 30 characters.',
+        error: "Choose a username between 1 and 30 characters.",
       });
     }
 
@@ -152,24 +166,28 @@ export function registerAuthRoutes(app, frontendOrigin) {
         SET username = $1
         WHERE user_id = $2 AND username IS NULL
         RETURNING username`,
-        [username, userId]
+        [username, userId],
       );
 
       if (result.rows.length === 0) {
-        return res.status(409).json({ error: 'Could not set an initial username.' });
+        return res
+          .status(409)
+          .json({ error: "Could not set an initial username." });
       }
 
       return res.json(result.rows[0]);
     } catch (error) {
       if (
-        error.code === '23505' &&
-        error.constraint === 'users_username_case_insensitive'
+        error.code === "23505" &&
+        error.constraint === "users_username_case_insensitive"
       ) {
-        return res.status(409).json({ error: 'That username is already taken.' });
+        return res
+          .status(409)
+          .json({ error: "That username is already taken." });
       }
 
-      console.error('Could not save username:', error.message);
-      return res.status(500).json({ error: 'Could not save username.' });
+      console.error("Could not save username:", error.message);
+      return res.status(500).json({ error: "Could not save username." });
     }
   });
 }

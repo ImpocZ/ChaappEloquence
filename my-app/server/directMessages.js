@@ -269,6 +269,8 @@ export function registerDirectMessageRoutes(app, io) {
       await db.query("COMMIT");
       transactionOpen = false;
 
+      io.to(`user:${recipientId}`).emit("invitations:changed");
+
       return res.status(201).json({
         ...invitationResult.rows[0],
         existing: false,
@@ -455,6 +457,8 @@ export function registerDirectMessageRoutes(app, io) {
 
         await db.query("COMMIT");
         transactionOpen = false;
+
+        io.to(`user:${invitation.recipient_id}`).emit("invitations:changed");
 
         if (decision === "accepted") {
           io.to(`user:${invitation.sender_id}`)

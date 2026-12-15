@@ -1,56 +1,49 @@
 // messages.js
-import express from 'express';
-import { pool } from './db.js';
+import express from "express";
+import { pool } from "./db.js";
 
 function isValidId(value) {
   return (
-    typeof value === 'string' &&
+    typeof value === "string" &&
     /^[1-9]\d{0,18}$/.test(value) &&
     BigInt(value) <= 9223372036854775807n
   );
 }
 
 export function registerMessageRoutes(app, io) {
-  app.post(
-    '/api/rooms/:roomId/messages',
-    express.json(),
-    async (req, res) => {
-      const userId = req.session?.userId;
+  app.post("/api/rooms/:roomId/messages", express.json(), async (req, res) => {
+    const userId = req.session?.userId;
 
-      if (userId == null) {
-        return res.status(401).json({ error: 'Not signed in.' });
-      }
+    if (userId == null) {
+      return res.status(401).json({ error: "Not signed in." });
+    }
 
-      const roomId = req.params.roomId;
+    const roomId = req.params.roomId;
 
-      if (!isValidId(roomId)) {
-        return res.status(400).json({ error: 'Invalid room ID.' });
-      }
+    if (!isValidId(roomId)) {
+      return res.status(400).json({ error: "Invalid room ID." });
+    }
 
-      const content = typeof req.body?.content === 'string'
-        ? req.body.content.trim()
-        : '';
+    const content =
+      typeof req.body?.content === "string" ? req.body.content.trim() : "";
 
-      if (content.length === 0) {
-        return res.status(400).json({
-          error: 'Write a message before sending.',
-        });
-      }
+    if (content.length === 0) {
+      return res.status(400).json({
+        error: "Write a message before sending.",
+      });
+    }
 
-      const replyToMessageId = req.body?.reply_to_message_id ?? null;
+    const replyToMessageId = req.body?.reply_to_message_id ?? null;
 
-      if (
-        replyToMessageId !== null &&
-        !isValidId(replyToMessageId)
-      ) {
-        return res.status(400).json({
-          error: 'Invalid reply message ID. Supply it as a string.',
-        });
-      }
+    if (replyToMessageId !== null && !isValidId(replyToMessageId)) {
+      return res.status(400).json({
+        error: "Invalid reply message ID. Supply it as a string.",
+      });
+    }
 
-      try {
-        const result = await pool.query(
-          `INSERT INTO messages (
+    try {
+      const result = await pool.query(
+        `INSERT INTO messages (
              membership_id,
              content,
              reply_to_message_id
@@ -77,41 +70,40 @@ export function registerMessageRoutes(app, io) {
              )
            RETURNING message_id, membership_id, content,
                      created_at, reply_to_message_id, deleted_at`,
-          [content, userId, roomId, replyToMessageId]
-        );
+        [content, userId, roomId, replyToMessageId],
+      );
 
-        if (result.rows.length === 0) {
-          return res.status(403).json({
-            error:
-              'Sending requires a nickname, active room membership, ' +
-              'and, for replies, an available message in this room.',
-          });
-        }
-
-        io.to(`room:${roomId}`).emit('messages:changed');
-
-        return res.status(201).json(result.rows[0]);
-      } catch (error) {
-        console.error('Could not save message:', error.message);
-
-        return res.status(500).json({
-          error: 'Could not save message.',
+      if (result.rows.length === 0) {
+        return res.status(403).json({
+          error:
+            "Sending requires a nickname, active room membership, " +
+            "and, for replies, an available message in this room.",
         });
       }
-    }
-  );
 
-  app.get('/api/rooms/:roomId/messages', async (req, res) => {
+      io.to(`room:${roomId}`).emit("messages:changed");
+
+      return res.status(201).json(result.rows[0]);
+    } catch (error) {
+      console.error("Could not save message:", error.message);
+
+      return res.status(500).json({
+        error: "Could not save message.",
+      });
+    }
+  });
+
+  app.get("/api/rooms/:roomId/messages", async (req, res) => {
     const userId = req.session?.userId;
 
     if (userId == null) {
-      return res.status(401).json({ error: 'Not signed in.' });
+      return res.status(401).json({ error: "Not signed in." });
     }
 
     const roomId = req.params.roomId;
 
     if (!isValidId(roomId)) {
-      return res.status(400).json({ error: 'Invalid room ID.' });
+      return res.status(400).json({ error: "Invalid room ID." });
     }
 
     try {
@@ -128,6 +120,7 @@ export function registerMessageRoutes(app, io) {
              END AS content,
              messages.created_at,
              messages.deleted_at,
+             messages.is_forwarded,
              messages.reply_to_message_id,
              users.username,
              users.avatar_url AS avatar,
@@ -169,41 +162,41 @@ export function registerMessageRoutes(app, io) {
          WHERE viewer.user_id = $1
            AND viewer.room_id = $2
            AND viewer.membership_active = TRUE`,
-        [userId, roomId]
+        [userId, roomId],
       );
 
       if (result.rows.length === 0) {
         return res.status(403).json({
-          error: 'Active room membership is required.',
+          error: "Active room membership is required.",
         });
       }
 
       const messages = result.rows
-        .filter(row => row.message_id !== null)
+        .filter((row) => row.message_id !== null)
         .reverse();
 
       return res.json(messages);
     } catch (error) {
-      console.error('Could not load messages:', error.message);
+      console.error("Could not load messages:", error.message);
 
       return res.status(500).json({
-        error: 'Could not load messages.',
+        error: "Could not load messages.",
       });
     }
   });
 
-    app.get(
-    '/api/rooms/:roomId/messages/:messageId/context',
+  app.get(
+    "/api/rooms/:roomId/messages/:messageId/context",
     async (req, res) => {
       const userId = req.session?.userId;
       const { roomId, messageId } = req.params;
 
       if (userId == null) {
-        return res.status(401).json({ error: 'Not signed in.' });
+        return res.status(401).json({ error: "Not signed in." });
       }
 
       if (!isValidId(roomId) || !isValidId(messageId)) {
-        return res.status(400).json({ error: 'Invalid room or message ID.' });
+        return res.status(400).json({ error: "Invalid room or message ID." });
       }
 
       try {
@@ -255,6 +248,7 @@ export function registerMessageRoutes(app, io) {
              END AS content,
              context.created_at,
              context.deleted_at,
+             context.is_forwarded,
              context.reply_to_message_id,
              users.username,
              users.avatar_url AS avatar,
@@ -298,19 +292,176 @@ export function registerMessageRoutes(app, io) {
 
         if (result.rows.length === 0) {
           return res.status(404).json({
-            error: 'Message not found or room access unavailable.',
+            error: "Message not found or room access unavailable.",
           });
         }
 
         return res.json(result.rows);
       } catch (error) {
-        console.error('Could not load message context:', error.message);
+        console.error("Could not load message context:", error.message);
 
         return res.status(500).json({
-          error: 'Could not load the original message.',
+          error: "Could not load the original message.",
         });
       }
     },
   );
 
+  app.delete("/api/rooms/:roomId/messages/:messageId", async (req, res) => {
+    const userId = req.session?.userId;
+    const { roomId, messageId } = req.params;
+
+    if (userId == null) {
+      return res.status(401).json({ error: "Not signed in." });
+    }
+
+    if (!isValidId(roomId) || !isValidId(messageId)) {
+      return res.status(400).json({
+        error: "Invalid room or message ID.",
+      });
+    }
+
+    try {
+      const result = await pool.query(
+        `UPDATE messages AS message
+         SET deleted_at = COALESCE(message.deleted_at, now()),
+             content = NULL
+         FROM memberships AS author
+         WHERE author.membership_id = message.membership_id
+           AND author.user_id = $1
+           AND author.room_id = $2
+           AND author.membership_active = TRUE
+           AND message.message_id = $3
+         RETURNING message.message_id`,
+        [userId, roomId, messageId],
+      );
+
+      if (result.rows.length === 0) {
+        return res.status(404).json({
+          error: "Message not found or you cannot delete it.",
+        });
+      }
+
+      io.to(`room:${roomId}`).emit("messages:changed");
+
+      return res.status(204).end();
+    } catch (error) {
+      console.error("Could not delete message:", error.message);
+
+      return res.status(500).json({
+        error: "Could not delete the message.",
+      });
+    }
+  });
+  app.post(
+    "/api/rooms/:roomId/messages/:messageId/forward",
+    express.json(),
+    async (req, res) => {
+      const userId = req.session?.userId;
+      const { roomId, messageId } = req.params;
+      const submittedRooms = req.body?.destination_room_ids;
+
+      if (userId == null) {
+        return res.status(401).json({ error: "Not signed in." });
+      }
+
+      if (!isValidId(roomId) || !isValidId(messageId)) {
+        return res.status(400).json({
+          error: "Invalid source room or message ID.",
+        });
+      }
+
+      if (
+        !Array.isArray(submittedRooms) ||
+        submittedRooms.length === 0 ||
+        !submittedRooms.every(isValidId)
+      ) {
+        return res.status(400).json({
+          error: "Choose destination rooms using string IDs.",
+        });
+      }
+
+      const destinationIds = [...new Set(submittedRooms)];
+
+      try {
+        const result = await pool.query(
+          `WITH source AS (
+           SELECT original.content, source_room.type
+           FROM messages AS original
+           JOIN memberships AS author
+             ON author.membership_id = original.membership_id
+           JOIN rooms AS source_room
+             ON source_room.room_id = author.room_id
+           JOIN memberships AS viewer
+             ON viewer.room_id = source_room.room_id
+           JOIN users AS forwarding_user
+             ON forwarding_user.user_id = viewer.user_id
+           WHERE original.message_id = $3
+             AND source_room.room_id = $2
+             AND viewer.user_id = $1
+             AND viewer.membership_active = TRUE
+             AND forwarding_user.username IS NOT NULL
+             AND original.deleted_at IS NULL
+             AND original.content IS NOT NULL
+         ),
+         destinations AS (
+           SELECT member.membership_id, destination.room_id
+           FROM memberships AS member
+           JOIN rooms AS destination
+             ON destination.room_id = member.room_id
+           WHERE member.user_id = $1
+             AND member.membership_active = TRUE
+             AND destination.room_id = ANY($4::bigint[])
+             AND (
+               destination.type = 'dm'
+               OR (
+                 destination.type = 'general'
+                 AND EXISTS (
+                   SELECT 1 FROM source WHERE type = 'general'
+                 )
+               )
+             )
+         )
+         INSERT INTO messages (
+           membership_id,
+           content,
+           is_forwarded,
+           reply_to_message_id
+         )
+         SELECT
+           destinations.membership_id,
+           source.content,
+           TRUE,
+           NULL
+         FROM source
+         CROSS JOIN destinations
+         WHERE (SELECT count(*) FROM destinations)
+               = cardinality($4::bigint[])
+         RETURNING message_id, membership_id`,
+          [userId, roomId, messageId, destinationIds],
+        );
+
+        if (result.rows.length === 0) {
+          return res.status(403).json({
+            error:
+              "The source message is unavailable or a destination is not allowed.",
+          });
+        }
+
+        for (const destinationId of destinationIds) {
+          io.to(`room:${destinationId}`).emit("messages:changed");
+        }
+
+        return res.status(201).json({
+          forwarded_count: result.rows.length,
+        });
+      } catch (error) {
+        console.error("Could not forward message:", error.message);
+
+        return res.status(500).json({
+          error: "Could not forward the message.",
+        });
+      }
+    },
+  );
 }
