@@ -1,0 +1,235 @@
+
+% Šablona pro psaní závěrečné studijní práce
+% Autor původní šablony: Jakub Dokulil (kubadokulil99@gmail.com)
+% Překlad: latexmk -pdf dokumentace-chaapp.tex
+\documentclass[12pt,a4paper,twoside,openright]{report}
+
+\usepackage{cmap}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{helvet}
+\usepackage{babel}
+\babelprovide[import,main]{czech}
+\babelprovide[import]{english}
+
+\usepackage[top=2.5cm,bottom=2.5cm,inner=3.5cm,outer=1.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{titlesec}
+\usepackage{tocloft}
+\usepackage{emptypage}
+\usepackage[hidelinks]{hyperref}
+
+\linespread{1.25}
+\setlength{\parskip}{0.5em}
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+\setlength{\cftbeforechapskip}{4pt}
+\tocloftpagestyle{empty}
+
+\titleformat{\chapter}[block]{\normalfont\bfseries\LARGE}{\thechapter}{10pt}{}
+\titleformat{\section}[block]{\normalfont\bfseries\Large}{\thesection}{10pt}{}
+
+% Údaje k doplnění nebo ověření před odevzdáním.
+\newcommand{\nazevPrace}{ChaApp -- Webová chatovací aplikace}
+\newcommand{\jmenoAutora}{Šenk Radim}
+\newcommand{\skola}{Střední škola průmyslová a umělecká, Opava}
+\newcommand{\kodOboru}{18-20-M/01}
+\newcommand{\obor}{Informační technologie}
+\newcommand{\zamereni}{se zaměřením na počítačové sítě a programování}
+\newcommand{\trida}{IT4}
+\newcommand{\skolniRok}{2026/2027}
+\newcommand{\datumOdevzdani}{[Datum odevzdání]}
+
+\hypersetup{
+  pdftitle={\nazevPrace},
+  pdfauthor={\jmenoAutora},
+  pdflang={cs-CZ}
+}
+
+\newcommand{\kapitolaBezCisla}[1]{%
+  \chapter*{#1}%
+  \addcontentsline{toc}{chapter}{#1}%
+}
+
+\begin{document}
+
+\pagenumbering{Roman}
+\pagestyle{empty}
+\thispagestyle{empty}
+
+% Obrázky se vloží automaticky, pokud jsou soubory v adresáři image/.
+\begin{center}
+  \sffamily
+  \IfFileExists{image/logo-skoly.png}{%
+    \includegraphics[width=0.6\linewidth,height=3cm,keepaspectratio]{image/logo-skoly.png}\par
+    \vspace{1em}%
+  }{}
+  {\large \skola\par}
+  \vfill
+  {\LARGE\bfseries ZÁVĚREČNÁ STUDIJNÍ PRÁCE\par}
+  {\large dokumentace\par}
+  \vspace{1.5em}
+  {\LARGE\bfseries \nazevPrace\par}
+  \vfill
+  \IfFileExists{image/programovani-02.jpg}{%
+    \includegraphics[width=0.8\linewidth,height=6cm,keepaspectratio]{image/programovani-02.jpg}\par
+    \vfill
+  }{}
+\end{center}
+
+\noindent
+{\sffamily
+\begin{tabular}{@{}ll@{}}
+  \textbf{Autor:} & \jmenoAutora \\
+  \textbf{Obor:} & \kodOboru\ \obor \\
+  & \zamereni \\
+  \textbf{Třída:} & \trida \\
+  \textbf{Školní rok:} & \skolniRok
+\end{tabular}
+}
+
+\cleardoublepage
+
+\noindent{\large\bfseries Poděkování}\par
+% Nepovinné. Doplňte text nebo odstraňte nadpis.
+
+\vfill
+
+\noindent{\large\bfseries Prohlášení}\par
+\noindent Prohlašuji, že jsem závěrečnou práci vypracoval samostatně a uvedl
+veškeré použité informační zdroje.
+
+\noindent Souhlasím, aby tato studijní práce byla použita k výukovým
+a prezentačním účelům na Střední průmyslové a umělecké škole v Opavě,
+Praskova 399/8.
+
+\vspace{2em}
+\noindent V Opavě \datumOdevzdani\hfill
+\begin{tabular}[t]{@{}p{5cm}@{}}
+  \dotfill \\
+  Podpis autora
+\end{tabular}
+
+\cleardoublepage
+
+\noindent{\Large\bfseries Abstrakt}\par
+% Český abstrakt.
+
+\vspace{1em}
+\noindent{\large\bfseries Klíčová slova}\par
+% Česká klíčová slova.
+
+\vspace{2em}
+\begin{otherlanguage}{english}
+  \noindent{\Large\bfseries Abstract}\par
+  % English abstract.
+
+  \vspace{1em}
+  \noindent{\large\bfseries Keywords}\par
+  % English keywords.
+\end{otherlanguage}
+
+\cleardoublepage
+{%
+  \linespread{1}\selectfont
+  \setlength{\parskip}{0pt}
+  \tableofcontents
+  \clearpage
+}
+
+% Dokončit římské stránkování před zahájením hlavního textu.
+\cleardoublepage
+\pagenumbering{arabic}
+\pagestyle{plain}
+
+\kapitolaBezCisla{Úvod}
+
+\chapter{Cíl práce a požadavky}
+\section{Cíl práce}
+\section{Funkční požadavky}
+\section{Nefunkční požadavky}
+
+\chapter{Použité technologie}
+
+\section{Vue a JavaScript}
+
+Vue je framework pro tvorbu uživatelských rozhraní webových aplikací.
+Rozhraní se ve Vue skládá z komponent, které lze vyvíjet samostatně
+a opakovaně používat. V aplikaci ChaApp se komponenty používají například
+pro seznam chatovacích místností, zobrazení konverzace a formulář pro
+odeslání zprávy. Vue využívá reaktivitu, díky které se při změně dat
+aktualizují příslušné části rozhraní. Po přijetí nové zprávy se tak
+konverzace aktualizuje bez opětovného načtení stránky.
+
+JavaScript je programovací jazyk použitý v klientské i serverové části
+aplikace. Na straně klienta zajišťuje například zpracování uživatelských
+akcí a komunikaci se serverem. Na straně serveru se používá ke zpracování
+požadavků a práci s daty. Aplikace je napsána přímo v JavaScriptu
+bez použití TypeScriptu.
+
+\section{Node.js a Socket.IO}
+
+Node.js je běhové prostředí, které umožňuje spouštět JavaScript mimo
+webový prohlížeč. V aplikaci ChaApp v něm běží serverová část, která
+zpracovává požadavky klientů a komunikuje s databází. Asynchronní
+zpracování umožňuje serveru obsluhovat další požadavky, zatímco čeká
+například na výsledek databázového dotazu.
+
+Socket.IO je knihovna pro obousměrnou komunikaci mezi klientem
+a serverem v~reálném čase. Komunikace je založena na událostech.
+Klient může odeslat událost při odesílání zprávy a server může připojeným
+klientům oznámit, že v~dané konverzaci přibyla nová zpráva. Zpráva se tak
+může zobrazit ostatním účastníkům bez pravidelného dotazování serveru.
+Socket.IO slouží k~doručování událostí, zatímco historie konverzací
+se ukládá do databáze.
+
+\section{PostgreSQL}
+
+PostgreSQL je otevřený relační databázový systém, který používá jazyk SQL.
+V aplikaci ChaApp slouží k~trvalému ukládání uživatelů, chatovacích
+místností, členství a zpráv. Členství propojuje uživatele s~místností.
+Každá zpráva odkazuje na členství svého autora, z~něhož lze určit
+odesílatele i~místnost, do které zpráva patří.
+
+Vztahy mezi tabulkami jsou vyjádřeny cizími klíči. Databáze tak může
+například zajistit, že zpráva odkazuje na existující členství.
+Unikátní omezení zároveň brání tomu, aby pro stejnou dvojici uživatele
+a~místnosti vzniklo více záznamů o~členství.
+\section{Docker a Docker Compose}
+
+\chapter{Návrh aplikace}
+\section{Architektura aplikace}
+\section{Datový model}
+\section{Návrh uživatelského rozhraní}
+
+\chapter{Implementace}
+\section{Přihlášení a správa relací}
+\section{Chatovací místnosti a soukromé konverzace}
+\section{Zprávy a komunikace v reálném čase}
+\section{GIF přílohy}
+\section{Převod řeči na text}
+
+\chapter{Testování}
+\section{Testovací scénáře}
+\section{Výsledky testování}
+
+\chapter{Nasazení a používání aplikace}
+\section{Konfigurace a spuštění}
+\section{Uživatelská příručka}
+
+\kapitolaBezCisla{Závěr}
+
+% Po doplnění zdrojů nahraďte tento nadpis prostředím thebibliography
+% nebo výpisem bibliografie.
+\kapitolaBezCisla{Seznam použitých zdrojů}
+
+% Odkomentujte po přidání obrázků nebo tabulek s popisky.
+% \listoffigures
+% \listoftables
+
+\appendix
+\titleformat{\chapter}[block]{\normalfont\bfseries\LARGE}{Příloha \thechapter}{10pt}{}
+\chapter{Doplňující materiály}
+
+\end{document}
