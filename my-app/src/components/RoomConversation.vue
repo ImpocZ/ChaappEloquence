@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { io } from 'socket.io-client';
+import GifPicker from './GifPicker.vue';
 
 const props = defineProps({
   roomId: { type: String, required: true },
@@ -27,6 +28,8 @@ const jumpError = ref('');
 const messageList = ref(null);
 const deleting = ref(false);
 const deleteError = ref('');
+const gifDialog = ref(null);
+const selectedGif = ref(null);
 
 function formatDate(value) {
   return new Date(value).toLocaleString();
@@ -145,6 +148,21 @@ function requestForward(message) {
   emit('forward-request', message);
 }
 
+async function openGifPicker() {
+  if (sending.value) return;
+
+  await nextTick();
+  gifDialog.value?.showModal();
+}
+
+async function selectGif(gif) {
+  selectedGif.value = gif;
+  gifDialog.value?.close();
+
+  await nextTick();
+  draftInput.value?.focus({ preventScroll: true });
+}
+
 async function deleteMessage(message) {
   if (!message.is_own || message.deleted_at || deleting.value) return;
 
@@ -194,7 +212,8 @@ async function selectReply(message) {
 
 async function sendMessage() {
   const content = draft.value.trim();
-  if (!content || sending.value) return;
+
+  if ((!content && !selectedGif.value) || sending.value) return;
 
   sending.value = true;
   sendError.value = '';
@@ -209,6 +228,7 @@ async function sendMessage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           content,
+          gif_slug: selectedGif.value?.slug ?? null,
           reply_to_message_id: replyingTo.value?.message_id ?? null,
         }),
       },
@@ -221,6 +241,7 @@ async function sendMessage() {
     }
 
     draft.value = '';
+    selectedGif.value = null;
     replyingTo.value = null;
     contextMessageId.value = null;
     jumpError.value = '';
@@ -436,9 +457,12 @@ onUnmounted(() => {
               Sent forward
             </p>
 
-            <p class="whitespace-pre-wrap break-words">
+            <p v-if="message.content" class="whitespace-pre-wrap break-words">
               {{ message.content }}
             </p>
+
+            <img v-if="message.attachment" :src="message.attachment.url" alt="GIF attachment" width="256" height="192"
+              class="mt-2 h-48 w-64 max-w-full rounded-lg object-contain">
           </div>
         </template>
 
@@ -458,15 +482,46 @@ onUnmounted(() => {
         </button>
       </div>
 
+      <div v-if="selectedGif" class="my-3 w-fit max-w-full rounded-lg border border-slate-500 p-2">
+        <img :src="selectedGif.url" :alt="selectedGif.title" :width="selectedGif.width" :height="selectedGif.height"
+          class="max-h-40 max-w-full rounded object-contain">
+
+        <button type="button" class="mt-2 rounded px-2 py-1 text-sm text-red-500 hover:bg-red-900 hover:text-white"
+          :disabled="sending" @click="selectedGif = null">
+          Remove GIF
+        </button>
+      </div>
+
       <label for="message-draft">Message</label>
 
       <input id="message-draft" ref="draftInput" v-model="draft" :disabled="sending" autocomplete="off" />
 
-      <button type="submit" :disabled="sending || !draft.trim()">
+      <button type="button" class="rounded-lg bg-slate-700 px-3 py-2 text-white hover:bg-slate-600 disabled:opacity-50"
+        :disabled="sending" aria-haspopup="dialog" @click="openGifPicker">
+        GIF
+      </button>
+
+      <button type="submit" :disabled="sending || (!draft.trim() && !selectedGif)">
         {{ sending ? 'Sending…' : 'Send' }}
       </button>
 
       <p v-if="sendError" role="alert">{{ sendError }}</p>
     </form>
+    <dialog ref="gifDialog"
+      class="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-xl bg-slate-900 p-4 text-slate-100 shadow-xl backdrop:bg-black/60"
+      aria-labelledby="gif-picker-title">
+      <header class="mb-3 flex items-center justify-between gap-3">
+        <h2 id="gif-picker-title" class="font-bold">
+          Choose a GIF
+        </h2>
+
+        <button type="button" class="rounded px-2 py-1 hover:bg-slate-700" aria-label="Close GIF picker"
+          @click="gifDialog.close()">
+          ✕
+        </button>
+      </header>
+
+      <GifPicker @select="selectGif" />
+    </dialog>
   </section>
 </template>

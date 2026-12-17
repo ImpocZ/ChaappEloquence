@@ -1,6 +1,7 @@
 // messages.js
 import express from "express";
 import { pool } from "./db.js";
+import { getGifBySlug } from "./gifs.js";
 
 function isValidId(value) {
   return (
@@ -27,13 +28,25 @@ export function registerMessageRoutes(app, io) {
     const content =
       typeof req.body?.content === "string" ? req.body.content.trim() : "";
 
-    if (content.length === 0) {
+    const gifSlug = req.body?.gif_slug ?? null;
+    const replyToMessageId = req.body?.reply_to_message_id ?? null;
+
+    if (
+      gifSlug !== null &&
+      (typeof gifSlug !== "string" ||
+        gifSlug.trim().length === 0 ||
+        gifSlug.length > 300)
+    ) {
       return res.status(400).json({
-        error: "Write a message before sending.",
+        error: "Invalid GIF selection.",
       });
     }
 
-    const replyToMessageId = req.body?.reply_to_message_id ?? null;
+    if (!content && gifSlug === null) {
+      return res.status(400).json({
+        error: "Write a message or choose a GIF.",
+      });
+    }
 
     if (replyToMessageId !== null && !isValidId(replyToMessageId)) {
       return res.status(400).json({
@@ -42,8 +55,47 @@ export function registerMessageRoutes(app, io) {
     }
 
     try {
+      let gif = null;
+
+      if (gifSlug !== null) {
+        // Check permission before spending a KLIPY request.
+        const permission = await pool.query(
+          `SELECT 1
+           FROM memberships
+           JOIN users ON users.user_id = memberships.user_id
+           WHERE memberships.user_id = $1
+             AND memberships.room_id = $2
+             AND memberships.membership_active = TRUE
+             AND users.username IS NOT NULL`,
+          [userId, roomId],
+        );
+
+        if (permission.rows.length === 0) {
+          return res.status(403).json({
+            error: "A nickname and active room membership are required.",
+          });
+        }
+
+        try {
+          gif = await getGifBySlug(gifSlug);
+        } catch (error) {
+          console.error("Could not verify GIF:", error.name);
+
+          return res.status(502).json({
+            error: "Could not verify the GIF. Please try again later.",
+          });
+        }
+
+        if (!gif) {
+          return res.status(400).json({
+            error: "That GIF is no longer available. Choose another.",
+          });
+        }
+      }
+
       const result = await pool.query(
-        `INSERT INTO messages (
+        `WITH saved_message AS (
+           INSERT INTO messages (
              membership_id,
              content,
              reply_to_message_id
@@ -69,8 +121,40 @@ export function registerMessageRoutes(app, io) {
                )
              )
            RETURNING message_id, membership_id, content,
-                     created_at, reply_to_message_id, deleted_at`,
-        [content, userId, roomId, replyToMessageId],
+                     created_at, reply_to_message_id,
+                     deleted_at, is_forwarded
+         ),
+         saved_attachment AS (
+           INSERT INTO message_attachments (
+             message_id,
+             gif_slug,
+             url
+           )
+           SELECT message_id, $5::text, $6::text
+           FROM saved_message
+           WHERE $5::text IS NOT NULL
+           RETURNING message_id, gif_slug, url
+         )
+         SELECT
+           saved_message.*,
+           CASE
+             WHEN saved_attachment.message_id IS NULL THEN NULL
+             ELSE json_build_object(
+               'slug', saved_attachment.gif_slug,
+               'url', saved_attachment.url
+             )
+           END AS attachment
+         FROM saved_message
+         LEFT JOIN saved_attachment
+           ON saved_attachment.message_id = saved_message.message_id`,
+        [
+          content || null,
+          userId,
+          roomId,
+          replyToMessageId,
+          gif?.slug ?? null,
+          gif?.url ?? null,
+        ],
       );
 
       if (result.rows.length === 0) {
@@ -120,9 +204,20 @@ export function registerMessageRoutes(app, io) {
              END AS content,
              messages.created_at,
              messages.deleted_at,
-             messages.is_forwarded,
-             messages.reply_to_message_id,
-             users.username,
+            messages.is_forwarded,
+            messages.reply_to_message_id,
+            CASE
+              WHEN messages.deleted_at IS NOT NULL THEN NULL
+              ELSE (
+                SELECT json_build_object(
+                  'slug', attachment.gif_slug,
+                  'url', attachment.url
+                )
+                FROM message_attachments AS attachment
+                WHERE attachment.message_id = messages.message_id
+              )
+            END AS attachment,
+            users.username,
              users.avatar_url AS avatar,
              (sender.user_id = viewer.user_id) AS is_own,
              CASE
@@ -248,9 +343,20 @@ export function registerMessageRoutes(app, io) {
              END AS content,
              context.created_at,
              context.deleted_at,
-             context.is_forwarded,
-             context.reply_to_message_id,
-             users.username,
+            context.is_forwarded,
+            context.reply_to_message_id,
+            CASE
+              WHEN context.deleted_at IS NOT NULL THEN NULL
+              ELSE (
+                SELECT json_build_object(
+                  'slug', attachment.gif_slug,
+                  'url', attachment.url
+                )
+                FROM message_attachments AS attachment
+                WHERE attachment.message_id = context.message_id
+              )
+            END AS attachment,
+            users.username,
              users.avatar_url AS avatar,
              (sender.user_id = $1) AS is_own,
              CASE
