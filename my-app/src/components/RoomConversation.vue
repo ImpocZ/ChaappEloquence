@@ -201,6 +201,7 @@ async function selectReply(message) {
     message_id: message.message_id,
     username: message.username,
     content: message.content,
+    attachment: message.attachment,
   };
 
   openMenuId.value = null;
@@ -254,7 +255,7 @@ async function sendMessage() {
     sending.value = false;
 
     await nextTick();
-    draftInput.value?.focus({ PreventScroll: true });
+    draftInput.value?.focus({ preventScroll: true });
   }
 }
 
@@ -445,7 +446,13 @@ onUnmounted(() => {
               :aria-label="`Jump to original message by ${message.reply.username}`"
               @click="jumpToMessage(message.reply.message_id)">
               <strong>{{ message.reply.username }}</strong>
-              <span> — {{ message.reply.content }}</span>
+
+              <span v-if="message.reply.content">
+                — {{ message.reply.content }}
+              </span>
+
+              <img v-if="message.reply.attachment" :src="message.reply.attachment.url" alt="GIF in original message"
+                width="80" height="60" class="mt-1 h-[60px] w-20 rounded object-contain">
             </button>
           </blockquote>
 
@@ -475,7 +482,13 @@ onUnmounted(() => {
     <form v-if="!loading && !error" @submit.prevent="sendMessage">
       <div v-if="replyingTo">
         <strong>Replying to {{ replyingTo.username }}</strong>
-        <p>{{ replyingTo.content?.slice(0, 150) }}</p>
+
+        <p v-if="replyingTo.content">
+          {{ replyingTo.content.slice(0, 150) }}
+        </p>
+
+        <img v-if="replyingTo.attachment" :src="replyingTo.attachment.url" alt="GIF you are replying to" width="80"
+          height="60" class="mt-1 h-[60px] w-20 rounded object-contain">
 
         <button type="button" aria-label="Cancel reply" :disabled="sending" @click="replyingTo = null">
           ✕

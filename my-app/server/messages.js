@@ -192,71 +192,101 @@ export function registerMessageRoutes(app, io) {
 
     try {
       const result = await pool.query(
-        `SELECT history.*
-         FROM memberships AS viewer
-         LEFT JOIN LATERAL (
-           SELECT
-             messages.message_id,
-             CASE
-               WHEN messages.deleted_at IS NULL
-                 THEN messages.content
-               ELSE NULL
-             END AS content,
-             messages.created_at,
-             messages.deleted_at,
-            messages.is_forwarded,
-            messages.reply_to_message_id,
-            CASE
-              WHEN messages.deleted_at IS NOT NULL THEN NULL
-              ELSE (
-                SELECT json_build_object(
-                  'slug', attachment.gif_slug,
-                  'url', attachment.url
-                )
-                FROM message_attachments AS attachment
-                WHERE attachment.message_id = messages.message_id
-              )
-            END AS attachment,
-            users.username,
-             users.avatar_url AS avatar,
-             (sender.user_id = viewer.user_id) AS is_own,
-             CASE
-               WHEN original.message_id IS NULL THEN NULL
-               ELSE json_build_object(
-                 'message_id', original.message_id::text,
-                 'username', original_user.username,
-                 'content', CASE
-                   WHEN original.deleted_at IS NULL
-                     THEN left(original.content, 150)
-                   ELSE NULL
-                 END,
-                 'deleted_at', original.deleted_at
-               )
-             END AS reply
-           FROM messages
-           JOIN memberships AS sender
-             ON sender.membership_id = messages.membership_id
-           JOIN users ON users.user_id = sender.user_id
-           LEFT JOIN messages AS original
-             ON original.message_id = messages.reply_to_message_id
-             AND EXISTS (
-               SELECT 1
-               FROM memberships AS original_membership
-               WHERE original_membership.membership_id =
-                     original.membership_id
-                 AND original_membership.room_id = sender.room_id
-             )
-           LEFT JOIN memberships AS original_sender
-             ON original_sender.membership_id = original.membership_id
-           LEFT JOIN users AS original_user
-             ON original_user.user_id = original_sender.user_id
-           WHERE sender.room_id = viewer.room_id
-           ORDER BY messages.created_at DESC, messages.message_id DESC
-           LIMIT 50
-         ) AS history ON TRUE
-         WHERE viewer.user_id = $1
-           AND viewer.room_id = $2
-           AND viewer.membership_active = TRUE`,
+        `SELECT
+            history.*
+        FROM
+            memberships AS viewer
+            LEFT JOIN LATERAL (
+                SELECT
+                    messages.message_id,
+                    CASE
+                        WHEN messages.deleted_at IS NULL THEN messages.content
+                        ELSE NULL
+                    END AS content,
+                    messages.created_at,
+                    messages.deleted_at,
+                    messages.is_forwarded,
+                    messages.reply_to_message_id,
+                    CASE
+                        WHEN messages.deleted_at IS NOT NULL THEN NULL
+                        ELSE (
+                            SELECT
+                                json_build_object(
+                                    'slug',
+                                    attachment.gif_slug,
+                                    'url',
+                                    attachment.url
+                                )
+                            FROM
+                                message_attachments AS attachment
+                            WHERE
+                                attachment.message_id = messages.message_id
+                        )
+                    END AS attachment,
+                    users.username,
+                    users.avatar_url AS avatar,
+                    (sender.user_id = viewer.user_id) AS is_own,
+                    CASE
+                        WHEN original.message_id IS NULL THEN NULL
+                        ELSE json_build_object(
+                            'message_id',
+                            original.message_id::text,
+                            'username',
+                            original_user.username,
+                            'content',
+                            CASE
+                                WHEN original.deleted_at IS NULL THEN left(original.content, 150)
+                                ELSE NULL
+                            END,
+                            'deleted_at',
+                            original.deleted_at,
+                            'attachment',
+                            CASE
+                                WHEN original.deleted_at IS NOT NULL THEN NULL
+                                ELSE (
+                                    SELECT
+                                        json_build_object(
+                                            'slug',
+                                            reply_attachment.gif_slug,
+                                            'url',
+                                            reply_attachment.url
+                                        )
+                                    FROM
+                                        message_attachments AS reply_attachment
+                                    WHERE
+                                        reply_attachment.message_id = original.message_id
+                                )
+                            END
+                        )
+                    END AS reply
+                FROM
+                    messages
+                    JOIN memberships AS sender ON sender.membership_id = messages.membership_id
+                    JOIN users ON users.user_id = sender.user_id
+                    LEFT JOIN messages AS original ON original.message_id = messages.reply_to_message_id
+                    AND EXISTS (
+                        SELECT
+                            1
+                        FROM
+                            memberships AS original_membership
+                        WHERE
+                            original_membership.membership_id = original.membership_id
+                            AND original_membership.room_id = sender.room_id
+                    )
+                    LEFT JOIN memberships AS original_sender ON original_sender.membership_id = original.membership_id
+                    LEFT JOIN users AS original_user ON original_user.user_id = original_sender.user_id
+                WHERE
+                    sender.room_id = viewer.room_id
+                ORDER BY
+                    messages.created_at DESC,
+                    messages.message_id DESC
+                LIMIT
+                    50
+            ) AS history ON TRUE
+        WHERE
+            viewer.user_id = $1
+            AND viewer.room_id = $2
+            AND viewer.membership_active = TRUE`,
         [userId, roomId],
       );
 
@@ -296,103 +326,141 @@ export function registerMessageRoutes(app, io) {
 
       try {
         const result = await pool.query(
-          `WITH permitted AS (
-             SELECT target.message_id, target.created_at
-             FROM messages AS target
-             JOIN memberships AS author
-               ON author.membership_id = target.membership_id
-             JOIN memberships AS viewer
-               ON viewer.room_id = author.room_id
-             WHERE target.message_id = $3
-               AND author.room_id = $2
-               AND viewer.user_id = $1
-               AND viewer.membership_active = TRUE
-           ),
-           context AS (
-             (
-               SELECT messages.*
-               FROM messages
-               JOIN memberships AS sender
-                 ON sender.membership_id = messages.membership_id
-               CROSS JOIN permitted
-               WHERE sender.room_id = $2
-                 AND (messages.created_at, messages.message_id)
-                     <= (permitted.created_at, permitted.message_id)
-               ORDER BY messages.created_at DESC, messages.message_id DESC
-               LIMIT 26
-             )
-             UNION ALL
-             (
-               SELECT messages.*
-               FROM messages
-               JOIN memberships AS sender
-                 ON sender.membership_id = messages.membership_id
-               CROSS JOIN permitted
-               WHERE sender.room_id = $2
-                 AND (messages.created_at, messages.message_id)
-                     > (permitted.created_at, permitted.message_id)
-               ORDER BY messages.created_at, messages.message_id
-               LIMIT 25
-             )
-           )
-           SELECT
-             context.message_id,
-             CASE
-               WHEN context.deleted_at IS NULL THEN context.content
-               ELSE NULL
-             END AS content,
-             context.created_at,
-             context.deleted_at,
-            context.is_forwarded,
-            context.reply_to_message_id,
-            CASE
-              WHEN context.deleted_at IS NOT NULL THEN NULL
-              ELSE (
-                SELECT json_build_object(
-                  'slug', attachment.gif_slug,
-                  'url', attachment.url
-                )
-                FROM message_attachments AS attachment
-                WHERE attachment.message_id = context.message_id
+          `WITH
+              permitted AS (
+                  SELECT
+                      target.message_id,
+                      target.created_at
+                  FROM
+                      messages AS target
+                      JOIN memberships AS author ON author.membership_id = target.membership_id
+                      JOIN memberships AS viewer ON viewer.room_id = author.room_id
+                  WHERE
+                      target.message_id = $3
+                      AND author.room_id = $2
+                      AND viewer.user_id = $1
+                      AND viewer.membership_active = TRUE
+              ),
+              context AS (
+                  (
+                      SELECT
+                          messages.*
+                      FROM
+                          messages
+                          JOIN memberships AS sender ON sender.membership_id = messages.membership_id
+                          CROSS JOIN permitted
+                      WHERE
+                          sender.room_id = $2
+                          AND (messages.created_at, messages.message_id) <= (permitted.created_at, permitted.message_id)
+                      ORDER BY
+                          messages.created_at DESC,
+                          messages.message_id DESC
+                      LIMIT
+                          26
+                  )
+                  UNION ALL
+                  (
+                      SELECT
+                          messages.*
+                      FROM
+                          messages
+                          JOIN memberships AS sender ON sender.membership_id = messages.membership_id
+                          CROSS JOIN permitted
+                      WHERE
+                          sender.room_id = $2
+                          AND (messages.created_at, messages.message_id) > (permitted.created_at, permitted.message_id)
+                      ORDER BY
+                          messages.created_at,
+                          messages.message_id
+                      LIMIT
+                          25
+                  )
               )
-            END AS attachment,
-            users.username,
-             users.avatar_url AS avatar,
-             (sender.user_id = $1) AS is_own,
-             CASE
-               WHEN original.message_id IS NULL THEN NULL
-               ELSE json_build_object(
-                 'message_id', original.message_id::text,
-                 'username', original_user.username,
-                 'content', CASE
-                   WHEN original.deleted_at IS NULL
-                     THEN left(original.content, 150)
-                   ELSE NULL
-                 END,
-                 'deleted_at', original.deleted_at
-               )
-             END AS reply
-           FROM context
-           JOIN memberships AS sender
-             ON sender.membership_id = context.membership_id
-           JOIN users ON users.user_id = sender.user_id
-                      LEFT JOIN messages AS original
-             ON original.message_id = context.reply_to_message_id
-             AND EXISTS (
-               SELECT 1
-               FROM memberships AS original_membership
-               WHERE original_membership.membership_id =
-                     original.membership_id
-                 AND original_membership.room_id = sender.room_id
-             )
-           LEFT JOIN memberships AS original_sender
-             ON original_sender.membership_id = original.membership_id
-           LEFT JOIN users AS original_user
-             ON original_user.user_id = original_sender.user_id
-           WHERE original_sender.membership_id IS NULL
+          SELECT
+              context.message_id,
+              CASE
+                  WHEN context.deleted_at IS NULL THEN context.content
+                  ELSE NULL
+              END AS content,
+              context.created_at,
+              context.deleted_at,
+              context.is_forwarded,
+              context.reply_to_message_id,
+              CASE
+                  WHEN context.deleted_at IS NOT NULL THEN NULL
+                  ELSE (
+                      SELECT
+                          json_build_object(
+                              'slug',
+                              attachment.gif_slug,
+                              'url',
+                              attachment.url
+                          )
+                      FROM
+                          message_attachments AS attachment
+                      WHERE
+                          attachment.message_id = context.message_id
+                  )
+              END AS attachment,
+              users.username,
+              users.avatar_url AS avatar,
+              (sender.user_id = $1) AS is_own,
+              CASE
+                  WHEN original.message_id IS NULL THEN NULL
+                  ELSE json_build_object(
+                      'message_id',
+                      original.message_id::text,
+                      'username',
+                      original_user.username,
+                      'content',
+                      CASE
+                          WHEN original.deleted_at IS NULL THEN left(original.content, 150)
+                          ELSE NULL
+                      END,
+                      'deleted_at',
+                      original.deleted_at,
+                      'attachment',
+                      CASE
+                          WHEN original.deleted_at IS NOT NULL THEN NULL
+                          ELSE (
+                              SELECT
+                                  json_build_object(
+                                      'slug',
+                                      reply_attachment.gif_slug,
+                                      'url',
+                                      reply_attachment.url
+                                  )
+                              FROM
+                                  message_attachments AS reply_attachment
+                              WHERE
+                                  reply_attachment.message_id = original.message_id
+                          )
+                      END
+                  )
+              END AS reply
+          FROM
+              context
+              JOIN memberships AS sender ON sender.membership_id = context.membership_id
+              JOIN users ON users.user_id = sender.user_id
+              LEFT JOIN messages AS original ON original.message_id = context.reply_to_message_id
+              AND EXISTS (
+                  SELECT
+                      1
+                  FROM
+                      memberships AS original_membership
+                  WHERE
+                      original_membership.membership_id = original.membership_id
+                      AND original_membership.room_id = sender.room_id
+              )
+              LEFT JOIN memberships AS original_sender ON original_sender.membership_id = original.membership_id
+              LEFT JOIN users AS original_user ON original_user.user_id = original_sender.user_id
+          WHERE
+              original_sender.membership_id IS NULL
               OR original.message_id IS NOT NULL
               OR context.reply_to_message_id IS NULL
-           ORDER BY context.created_at, context.message_id`,
+          ORDER BY
+              context.created_at,
+              context.message_id`,
           [userId, roomId, messageId],
         );
 
@@ -429,16 +497,34 @@ export function registerMessageRoutes(app, io) {
 
     try {
       const result = await pool.query(
-        `UPDATE messages AS message
-         SET deleted_at = COALESCE(message.deleted_at, now()),
-             content = NULL
-         FROM memberships AS author
-         WHERE author.membership_id = message.membership_id
-           AND author.user_id = $1
-           AND author.room_id = $2
-           AND author.membership_active = TRUE
-           AND message.message_id = $3
-         RETURNING message.message_id`,
+        `WITH
+            deleted_message AS (
+                UPDATE messages AS message
+                SET
+                    deleted_at = COALESCE(message.deleted_at, now()),
+                    content = NULL
+                FROM
+                    memberships AS author
+                WHERE
+                    author.membership_id = message.membership_id
+                    AND author.user_id = $1
+                    AND author.room_id = $2
+                    AND author.membership_active = TRUE
+                    AND message.message_id = $3
+                RETURNING
+                    message.message_id
+            ),
+            deleted_attachment AS (
+                DELETE FROM message_attachments AS attachment USING deleted_message
+                WHERE
+                    attachment.message_id = deleted_message.message_id
+                RETURNING
+                    attachment.message_id
+            )
+        SELECT
+            message_id
+        FROM
+            deleted_message`,
         [userId, roomId, messageId],
       );
 
@@ -491,59 +577,105 @@ export function registerMessageRoutes(app, io) {
 
       try {
         const result = await pool.query(
-          `WITH source AS (
-           SELECT original.content, source_room.type
-           FROM messages AS original
-           JOIN memberships AS author
-             ON author.membership_id = original.membership_id
-           JOIN rooms AS source_room
-             ON source_room.room_id = author.room_id
-           JOIN memberships AS viewer
-             ON viewer.room_id = source_room.room_id
-           JOIN users AS forwarding_user
-             ON forwarding_user.user_id = viewer.user_id
-           WHERE original.message_id = $3
-             AND source_room.room_id = $2
-             AND viewer.user_id = $1
-             AND viewer.membership_active = TRUE
-             AND forwarding_user.username IS NOT NULL
-             AND original.deleted_at IS NULL
-             AND original.content IS NOT NULL
-         ),
-         destinations AS (
-           SELECT member.membership_id, destination.room_id
-           FROM memberships AS member
-           JOIN rooms AS destination
-             ON destination.room_id = member.room_id
-           WHERE member.user_id = $1
-             AND member.membership_active = TRUE
-             AND destination.room_id = ANY($4::bigint[])
-             AND (
-               destination.type = 'dm'
-               OR (
-                 destination.type = 'general'
-                 AND EXISTS (
-                   SELECT 1 FROM source WHERE type = 'general'
-                 )
-               )
-             )
-         )
-         INSERT INTO messages (
-           membership_id,
-           content,
-           is_forwarded,
-           reply_to_message_id
-         )
-         SELECT
-           destinations.membership_id,
-           source.content,
-           TRUE,
-           NULL
-         FROM source
-         CROSS JOIN destinations
-         WHERE (SELECT count(*) FROM destinations)
-               = cardinality($4::bigint[])
-         RETURNING message_id, membership_id`,
+          `WITH
+              source AS (
+                  SELECT
+                      original.content,
+                      source_room.type,
+                      attachment.gif_slug,
+                      attachment.url AS gif_url
+                  FROM
+                      messages AS original
+                      JOIN memberships AS author ON author.membership_id = original.membership_id
+                      JOIN rooms AS source_room ON source_room.room_id = author.room_id
+                      JOIN memberships AS viewer ON viewer.room_id = source_room.room_id
+                      JOIN users AS forwarding_user ON forwarding_user.user_id = viewer.user_id
+                      LEFT JOIN message_attachments AS attachment ON attachment.message_id = original.message_id
+                  WHERE
+                      original.message_id = $3
+                      AND source_room.room_id = $2
+                      AND viewer.user_id = $1
+                      AND viewer.membership_active = TRUE
+                      AND forwarding_user.username IS NOT NULL
+                      AND original.deleted_at IS NULL
+                      AND (
+                          original.content IS NOT NULL
+                          OR attachment.message_id IS NOT NULL
+                      )
+              ),
+              destinations AS (
+                  SELECT
+                      member.membership_id,
+                      destination.room_id
+                  FROM
+                      memberships AS member
+                      JOIN rooms AS destination ON destination.room_id = member.room_id
+                  WHERE
+                      member.user_id = $1
+                      AND member.membership_active = TRUE
+                      AND destination.room_id = ANY ($4::bigint[])
+                      AND (
+                          destination.type = 'dm'
+                          OR (
+                              destination.type = 'general'
+                              AND EXISTS (
+                                  SELECT
+                                      1
+                                  FROM
+                                      source
+                                  WHERE
+                                      type = 'general'
+                              )
+                          )
+                      )
+              ),
+              saved_messages AS (
+                  INSERT INTO
+                      messages (
+                          membership_id,
+                          content,
+                          is_forwarded,
+                          reply_to_message_id
+                      )
+                  SELECT
+                      destinations.membership_id,
+                      source.content,
+                      TRUE,
+                      NULL
+                  FROM
+                      source
+                      CROSS JOIN destinations
+                  WHERE
+                      (
+                          SELECT
+                              count(*)
+                          FROM
+                              destinations
+                      ) = cardinality($4::bigint[])
+                  RETURNING
+                      message_id,
+                      membership_id
+              ),
+              saved_attachments AS (
+                  INSERT INTO
+                      message_attachments (message_id, gif_slug, url)
+                  SELECT
+                      saved_messages.message_id,
+                      source.gif_slug,
+                      source.gif_url
+                  FROM
+                      saved_messages
+                      CROSS JOIN source
+                  WHERE
+                      source.gif_slug IS NOT NULL
+                  RETURNING
+                      message_id
+              )
+          SELECT
+              message_id,
+              membership_id
+          FROM
+              saved_messages`,
           [userId, roomId, messageId, destinationIds],
         );
 

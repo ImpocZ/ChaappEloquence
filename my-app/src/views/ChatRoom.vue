@@ -123,9 +123,14 @@
       </header>
 
       <template v-if="forwardSource">
-        <p class="mb-4 max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-slate-800 p-3">
-          {{ forwardSource.content }}
-        </p>
+        <div class="mb-4 max-h-48 overflow-y-auto rounded-lg bg-slate-800 p-3">
+          <p v-if="forwardSource.content" class="whitespace-pre-wrap break-words">
+            {{ forwardSource.content }}
+          </p>
+
+          <img v-if="forwardSource.attachment" :src="forwardSource.attachment.url" alt="GIF to forward" width="160"
+            height="120" class="mt-2 h-[120px] w-40 max-w-full rounded object-contain">
+        </div>
 
         <p class="mb-3 text-sm">Choose destinations:</p>
 
@@ -370,6 +375,7 @@ async function openForwardDialog(message) {
     roomType: selectedRoom.value.type,
     messageId: String(message.message_id),
     content: message.content,
+    attachment: message.attachment,
   };
 
   forwardDestinationIds.value = [];
