@@ -1,6 +1,8 @@
 // auth.js
 import express from "express";
 import { pool } from "./db.js";
+import { randomBytes } from "node:crypto";
+import { OAuth2Client } from "google-auth-library";
 
 export function registerAuthRoutes(app, frontendOrigin) {
   //Secrets with redirecturl for auth - github for now
@@ -8,6 +10,40 @@ export function registerAuthRoutes(app, frontendOrigin) {
   const client_secret = process.env.GITHUB_CLIENT_SECRET;
   const redirect_uri =
     process.env.GITHUB_CALLBACK_URL ?? "http://localhost:3001/callback";
+
+  const googleClient = new OAuth2Client({
+    clientId: process.env.GOOGLE_CLIENT_ID,
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+    redirectUri: process.env.GOOGLE_CALLBACK_URL,
+  });
+
+  app.get("/auth/google", (req, res) => {
+    if (
+      !process.env.GOOGLE_CLIENT_ID ||
+      !process.env.GOOGLE_CLIENT_SECRET ||
+      !process.env.GOOGLE_CALLBACK_URL
+    ) {
+      return res.status(503).send("Google sign-in is not configured.");
+    }
+
+    const state = randomBytes(32).toString("hex");
+    const nonce = randomBytes(32).toString("hex");
+
+    req.session.googleAuth = {
+      state,
+      nonce,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    };
+
+    const url = googleClient.generateAuthUrl({
+      scope: ["openid", "profile"],
+      state,
+      nonce,
+      prompt: "select_account",
+    });
+
+    res.redirect(url);
+  });
 
   app.get("/auth/github", (req, res) => {
     res.redirect(
@@ -104,6 +140,158 @@ export function registerAuthRoutes(app, frontendOrigin) {
     console.log("Signed in as app user:", userId);
     // Store in session
     res.redirect(`${frontendOrigin}/chat`);
+  });
+
+  app.get("/auth/google/callback", async (req, res) => {
+    const attempt = req.session?.googleAuth;
+    const { state, code } = req.query;
+
+    console.log("Google callback check:", {
+      host: req.get("host"),
+      hasCookie: Boolean(req.headers.cookie),
+      hasAttempt: Boolean(attempt),
+      stateMatches: typeof state === "string" && state === attempt?.state,
+      hasExpiry: typeof attempt?.expiresAt === "number",
+      expired:
+        typeof attempt?.expiresAt === "number"
+          ? Date.now() > attempt.expiresAt
+          : null,
+    });
+
+    if (
+      !attempt ||
+      typeof state !== "string" ||
+      state !== attempt.state ||
+      typeof attempt.expiresAt !== "number" ||
+      Date.now() > attempt.expiresAt
+    ) {
+      return res
+        .status(400)
+        .send(
+          "Google sign-in expired or could not be verified. Please try again.",
+        );
+    }
+
+    // This attempt has now been consumed.
+    delete req.session.googleAuth;
+
+    if (req.query.error) {
+      return res
+        .status(400)
+        .send("Google sign-in was cancelled or denied. Please try again.");
+    }
+
+    if (typeof code !== "string" || !code) {
+      return res.status(400).send("Google did not return a sign-in code.");
+    }
+
+    let profile;
+
+    try {
+      const { tokens } = await googleClient.getToken(code);
+
+      if (!tokens.id_token) {
+        throw new Error("Missing Google identity token.");
+      }
+
+      const ticket = await googleClient.verifyIdToken({
+        idToken: tokens.id_token,
+        audience: process.env.GOOGLE_CLIENT_ID,
+      });
+
+      profile = ticket.getPayload();
+
+      if (
+        !profile ||
+        typeof profile.sub !== "string" ||
+        !profile.sub ||
+        profile.nonce !== attempt.nonce
+      ) {
+        throw new Error("Invalid Google identity.");
+      }
+    } catch {
+      console.error("Could not verify Google sign-in.");
+
+      return res
+        .status(502)
+        .send(
+          "Could not verify your Google account. Please try signing in again.",
+        );
+    }
+
+    let userId;
+
+    try {
+      const db = await pool.connect();
+
+      try {
+        await db.query("BEGIN");
+
+        const accountResult = await db.query(
+          `SELECT user_id
+         FROM auth_accounts
+         WHERE provider = 'google'
+           AND provider_user_id = $1`,
+          [profile.sub],
+        );
+
+        if (accountResult.rows.length > 0) {
+          userId = accountResult.rows[0].user_id;
+        } else {
+          const userResult = await db.query(
+            `INSERT INTO users (avatar_url)
+           VALUES ($1)
+           RETURNING user_id`,
+            [typeof profile.picture === "string" ? profile.picture : null],
+          );
+
+          userId = userResult.rows[0].user_id;
+
+          await db.query(
+            `INSERT INTO auth_accounts (
+             user_id,
+             provider,
+             provider_user_id
+           )
+           VALUES ($1, 'google', $2)`,
+            [userId, profile.sub],
+          );
+        }
+
+        await db.query(
+          `INSERT INTO memberships (user_id, room_id)
+         SELECT $1, room_id
+         FROM rooms
+         WHERE type = 'general'
+         ON CONFLICT (user_id, room_id) DO NOTHING`,
+          [userId],
+        );
+
+        await db.query("COMMIT");
+      } catch (error) {
+        await db.query("ROLLBACK");
+        throw error;
+      } finally {
+        db.release();
+      }
+    } catch (error) {
+      console.error("Could not save Google sign-in:", error.code);
+
+      if (error.code === "23505") {
+        return res
+          .status(409)
+          .send(
+            "Another sign-in completed at the same time. Please sign in again.",
+          );
+      }
+
+      return res
+        .status(500)
+        .send("Could not complete sign-in. Please try again.");
+    }
+
+    req.session = { userId };
+    return res.redirect(`${frontendOrigin}/chat`);
   });
 
   app.post("/api/logout", (req, res) => {
