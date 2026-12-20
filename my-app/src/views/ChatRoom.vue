@@ -15,6 +15,13 @@
         </button>
       </form>
       <!-- TESTING FORM FOR LINKING GOOGLE ACCOUNT -->
+      <!-- TESTING FORM FOR LINKING GITHUB ACCOUNT -->
+      <form action="/auth/github/link" method="post">
+        <button type="submit" class="rounded-md border border-zinc-600 px-3 py-2 hover:bg-zinc-800">
+          Link GitHub
+        </button>
+      </form>
+      <!-- TESTING FORM FOR LINKING GITHUB ACCOUNT -->
       <button type="button" class="ml-auto rounded-lg px-3 py-2 hover:bg-slate-700 disabled:opacity-50"
         :disabled="loggingOut" @click="handleLogout">
         {{ loggingOut ? 'Logging out…' : 'Log out' }}

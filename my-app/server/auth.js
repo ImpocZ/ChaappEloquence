@@ -32,9 +32,9 @@ export function registerAuthRoutes(app, frontendOrigin) {
     try {
       const result = await pool.query(
         `SELECT 1
-       FROM users
-       WHERE user_id = $1
-         AND EXISTS (
+          FROM users
+          WHERE user_id = $1
+          AND EXISTS (
            SELECT 1
            FROM auth_accounts
            WHERE user_id = $1
@@ -106,6 +106,64 @@ export function registerAuthRoutes(app, frontendOrigin) {
     });
 
     res.redirect(url);
+  });
+
+  app.post("/auth/github/link", async (req, res) => {
+    if (req.get("origin") !== new URL(frontendOrigin).origin) {
+      return res.status(403).send("Invalid linking request.");
+    }
+
+    const userId = req.session?.userId;
+
+    if (userId == null) {
+      return res.status(401).send("Sign in before linking an account.");
+    }
+
+    try {
+      const result = await pool.query(
+        `SELECT 1
+        FROM users
+        WHERE user_id = $1
+          AND EXISTS (
+           SELECT 1
+           FROM auth_accounts
+           WHERE user_id = $1
+         )`,
+        [userId],
+      );
+
+      if (result.rows.length === 0) {
+        req.session = null;
+        return res.status(401).send("Your session is no longer valid.");
+      }
+
+      if (!client_id || !client_secret || !redirect_uri) {
+        return res.status(503).send("GitHub linking is not configured.");
+      }
+
+      const state = randomBytes(32).toString("hex");
+
+      req.session.githubAuth = {
+        state,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        mode: "link",
+        linkUserId: String(userId),
+      };
+
+      const url = new URL("https://github.com/login/oauth/authorize");
+
+      url.search = new URLSearchParams({
+        client_id,
+        redirect_uri,
+        scope: "read:user",
+        state,
+      }).toString();
+
+      return res.redirect(303, url.toString());
+    } catch {
+      console.error("Could not start GitHub linking.");
+      return res.status(500).send("Could not start account linking.");
+    }
   });
 
   app.get("/auth/github", (req, res) => {
@@ -183,6 +241,110 @@ export function registerAuthRoutes(app, frontendOrigin) {
     }
 
     const githubId = String(user.id);
+    if (attempt.mode === "link") {
+      const currentUserId = req.session?.userId;
+
+      if (
+        currentUserId == null ||
+        String(currentUserId) !== attempt.linkUserId
+      ) {
+        return res
+          .status(401)
+          .send("Your signed-in account changed. Start linking again.");
+      }
+
+      try {
+        const db = await pool.connect();
+
+        try {
+          await db.query("BEGIN");
+
+          const userResult = await db.query(
+            `SELECT user_id
+         FROM users
+         WHERE user_id = $1
+           AND EXISTS (
+             SELECT 1
+             FROM auth_accounts
+             WHERE user_id = $1
+           )
+         FOR UPDATE`,
+            [currentUserId],
+          );
+
+          if (userResult.rows.length === 0) {
+            await db.query("ROLLBACK");
+            req.session = null;
+
+            return res.status(401).send("Your account is no longer available.");
+          }
+
+          const existingGithub = await db.query(
+            `SELECT provider_user_id
+         FROM auth_accounts
+         WHERE user_id = $1
+           AND provider = 'github'`,
+            [currentUserId],
+          );
+
+          if (
+            existingGithub.rows.some(
+              (account) => account.provider_user_id !== githubId,
+            )
+          ) {
+            await db.query("ROLLBACK");
+
+            return res
+              .status(409)
+              .send(
+                "Your chat account already has a different GitHub account linked.",
+              );
+          }
+
+          await db.query(
+            `INSERT INTO auth_accounts (
+           user_id,
+           provider,
+           provider_user_id
+         )
+         VALUES ($1, 'github', $2)
+         ON CONFLICT (provider, provider_user_id) DO NOTHING`,
+            [currentUserId, githubId],
+          );
+
+          const ownerResult = await db.query(
+            `SELECT user_id
+            FROM auth_accounts
+            WHERE provider = 'github'
+            AND provider_user_id = $1`,
+            [githubId],
+          );
+
+          if (String(ownerResult.rows[0]?.user_id) !== String(currentUserId)) {
+            await db.query("ROLLBACK");
+
+            return res
+              .status(409)
+              .send("That GitHub account belongs to another chat account.");
+          }
+
+          await db.query("COMMIT");
+        } catch (error) {
+          await db.query("ROLLBACK");
+          throw error;
+        } finally {
+          db.release();
+        }
+
+        return res.redirect(`${frontendOrigin}/chat`);
+      } catch {
+        console.error("Could not link GitHub account.");
+
+        return res
+          .status(500)
+          .send("Could not link your GitHub account. Please try again.");
+      }
+    }
     let userId;
 
     try {
