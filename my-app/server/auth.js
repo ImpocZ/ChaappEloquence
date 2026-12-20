@@ -17,6 +17,69 @@ export function registerAuthRoutes(app, frontendOrigin) {
     redirectUri: process.env.GOOGLE_CALLBACK_URL,
   });
 
+  //seperate linking route for google auth to link accounts to existing user
+  app.post("/auth/google/link", async (req, res) => {
+    if (req.get("origin") !== new URL(frontendOrigin).origin) {
+      return res.status(403).send("Invalid linking request.");
+    }
+
+    const userId = req.session?.userId;
+
+    if (userId == null) {
+      return res.status(401).send("Sign in before linking an account.");
+    }
+
+    try {
+      const result = await pool.query(
+        `SELECT 1
+       FROM users
+       WHERE user_id = $1
+         AND EXISTS (
+           SELECT 1
+           FROM auth_accounts
+           WHERE user_id = $1
+         )`,
+        [userId],
+      );
+
+      if (result.rows.length === 0) {
+        req.session = null;
+        return res.status(401).send("Your session is no longer valid.");
+      }
+
+      if (
+        !process.env.GOOGLE_CLIENT_ID ||
+        !process.env.GOOGLE_CLIENT_SECRET ||
+        !process.env.GOOGLE_CALLBACK_URL
+      ) {
+        return res.status(503).send("Google linking is not configured.");
+      }
+
+      const state = randomBytes(32).toString("hex");
+      const nonce = randomBytes(32).toString("hex");
+
+      req.session.googleAuth = {
+        state,
+        nonce,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        mode: "link",
+        linkUserId: String(userId),
+      };
+
+      const url = googleClient.generateAuthUrl({
+        scope: ["openid", "profile"],
+        state,
+        nonce,
+        prompt: "select_account",
+      });
+
+      return res.redirect(303, url);
+    } catch {
+      console.error("Could not start Google linking.");
+      return res.status(500).send("Could not start account linking.");
+    }
+  });
+
   app.get("/auth/google", (req, res) => {
     if (
       !process.env.GOOGLE_CLIENT_ID ||
@@ -46,13 +109,54 @@ export function registerAuthRoutes(app, frontendOrigin) {
   });
 
   app.get("/auth/github", (req, res) => {
-    res.redirect(
-      `https://github.com/login/oauth/authorize?client_id=${client_id}&redirect_uri=${redirect_uri}&scope=read:user`,
-    );
+    const state = randomBytes(32).toString("hex");
+
+    req.session.githubAuth = {
+      state,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    };
+
+    const url = new URL("https://github.com/login/oauth/authorize");
+
+    url.search = new URLSearchParams({
+      client_id,
+      redirect_uri,
+      scope: "read:user",
+      state,
+    }).toString();
+
+    res.redirect(url.toString());
   });
 
   app.get("/callback", async (req, res) => {
-    const { code } = req.query;
+    const attempt = req.session?.githubAuth;
+    const { state, code } = req.query;
+
+    if (
+      !attempt ||
+      typeof state !== "string" ||
+      state !== attempt.state ||
+      typeof attempt.expiresAt !== "number" ||
+      Date.now() > attempt.expiresAt
+    ) {
+      return res
+        .status(400)
+        .send(
+          "GitHub sign-in expired or could not be verified. Please try again.",
+        );
+    }
+
+    delete req.session.githubAuth;
+
+    if (req.query.error) {
+      return res
+        .status(400)
+        .send("GitHub sign-in was cancelled or denied. Please try again.");
+    }
+
+    if (typeof code !== "string" || !code) {
+      return res.status(400).send("GitHub did not return a sign-in code.");
+    }
 
     // Trade code for token
     const tokenRes = await fetch(
@@ -146,18 +250,6 @@ export function registerAuthRoutes(app, frontendOrigin) {
     const attempt = req.session?.googleAuth;
     const { state, code } = req.query;
 
-    console.log("Google callback check:", {
-      host: req.get("host"),
-      hasCookie: Boolean(req.headers.cookie),
-      hasAttempt: Boolean(attempt),
-      stateMatches: typeof state === "string" && state === attempt?.state,
-      hasExpiry: typeof attempt?.expiresAt === "number",
-      expired:
-        typeof attempt?.expiresAt === "number"
-          ? Date.now() > attempt.expiresAt
-          : null,
-    });
-
     if (
       !attempt ||
       typeof state !== "string" ||
@@ -217,6 +309,112 @@ export function registerAuthRoutes(app, frontendOrigin) {
         .send(
           "Could not verify your Google account. Please try signing in again.",
         );
+    }
+
+    if (attempt.mode === "link") {
+      const currentUserId = req.session?.userId;
+
+      if (
+        currentUserId == null ||
+        String(currentUserId) !== attempt.linkUserId
+      ) {
+        return res
+          .status(401)
+          .send("Your signed-in account changed. Start linking again.");
+      }
+
+      try {
+        const db = await pool.connect();
+
+        try {
+          await db.query("BEGIN");
+
+          // Lock the account while updating its linked identities.
+          const userResult = await db.query(
+            `SELECT user_id
+            FROM users
+            WHERE user_id = $1
+            AND EXISTS (
+            SELECT 1
+            FROM auth_accounts
+            WHERE user_id = $1
+           )
+         FOR UPDATE`,
+            [currentUserId],
+          );
+
+          if (userResult.rows.length === 0) {
+            await db.query("ROLLBACK");
+            req.session = null;
+
+            return res.status(401).send("Your account is no longer available.");
+          }
+
+          const existingGoogle = await db.query(
+            `SELECT provider_user_id
+            FROM auth_accounts
+            WHERE user_id = $1
+            AND provider = 'google'`,
+            [currentUserId],
+          );
+
+          if (
+            existingGoogle.rows.some(
+              (account) => account.provider_user_id !== profile.sub,
+            )
+          ) {
+            await db.query("ROLLBACK");
+
+            return res
+              .status(409)
+              .send(
+                "Your chat account already has a different Google account linked.",
+              );
+          }
+
+          await db.query(
+            `INSERT INTO auth_accounts (
+                user_id,
+                provider,
+                provider_user_id
+              )
+              VALUES ($1, 'google', $2)
+              ON CONFLICT (provider, provider_user_id) DO NOTHING`,
+            [currentUserId, profile.sub],
+          );
+
+          const ownerResult = await db.query(
+            `SELECT user_id
+            FROM auth_accounts
+            WHERE provider = 'google'
+              AND provider_user_id = $1`,
+            [profile.sub],
+          );
+
+          if (String(ownerResult.rows[0]?.user_id) !== String(currentUserId)) {
+            await db.query("ROLLBACK");
+
+            return res
+              .status(409)
+              .send("That Google account belongs to another chat account.");
+          }
+
+          await db.query("COMMIT");
+        } catch (error) {
+          await db.query("ROLLBACK");
+          throw error;
+        } finally {
+          db.release();
+        }
+
+        return res.redirect(`${frontendOrigin}/chat`);
+      } catch {
+        console.error("Could not link Google account.");
+
+        return res
+          .status(500)
+          .send("Could not link your Google account. Please try again.");
+      }
     }
 
     let userId;
@@ -308,9 +506,17 @@ export function registerAuthRoutes(app, frontendOrigin) {
 
     try {
       const result = await pool.query(
-        `SELECT username, avatar_url
+        `SELECT
+          users.username,
+          users.avatar_url,
+          ARRAY(
+            SELECT accounts.provider::text
+            FROM auth_accounts AS accounts
+            WHERE accounts.user_id = users.user_id
+            ORDER BY accounts.provider::text
+          ) AS linked_providers
         FROM users
-        WHERE user_id = $1`,
+        WHERE users.user_id = $1`,
         [userId],
       );
 
@@ -324,6 +530,7 @@ export function registerAuthRoutes(app, frontendOrigin) {
       return res.json({
         username: profile.username,
         avatar: profile.avatar_url,
+        linkedProviders: profile.linked_providers,
       });
     } catch (error) {
       console.error("Could not load chat profile:", error.message);

@@ -8,6 +8,13 @@
     <header class="mb-6 flex items-center gap-3">
       <img v-if="user.avatar" :src="user.avatar" class="h-10 w-10 rounded-full object-cover" alt="Profile avatar">
       <span class="font-semibold">{{ user.username }}</span>
+      <!-- TESTING FORM FOR LINKING GOOGLE ACCOUNT -->
+      <form action="/auth/google/link" method="post">
+        <button type="submit" class="rounded-md border border-zinc-600 px-3 py-2 hover:bg-zinc-800">
+          Link Google
+        </button>
+      </form>
+      <!-- TESTING FORM FOR LINKING GOOGLE ACCOUNT -->
       <button type="button" class="ml-auto rounded-lg px-3 py-2 hover:bg-slate-700 disabled:opacity-50"
         :disabled="loggingOut" @click="handleLogout">
         {{ loggingOut ? 'Logging out…' : 'Log out' }}
