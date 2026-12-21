@@ -6,22 +6,22 @@
 
   <div v-else-if="user" class="p-4">
     <header class="mb-6 flex items-center gap-3">
-      <img v-if="user.avatar" :src="user.avatar" class="h-10 w-10 rounded-full object-cover" alt="Profile avatar">
-      <span class="font-semibold">{{ user.username }}</span>
-      <!-- TESTING FORM FOR LINKING GOOGLE ACCOUNT -->
-      <form action="/auth/google/link" method="post">
-        <button type="submit" class="rounded-md border border-zinc-600 px-3 py-2 hover:bg-zinc-800">
-          Link Google
-        </button>
-      </form>
-      <!-- TESTING FORM FOR LINKING GOOGLE ACCOUNT -->
-      <!-- TESTING FORM FOR LINKING GITHUB ACCOUNT -->
-      <form action="/auth/github/link" method="post">
-        <button type="submit" class="rounded-md border border-zinc-600 px-3 py-2 hover:bg-zinc-800">
-          Link GitHub
-        </button>
-      </form>
-      <!-- TESTING FORM FOR LINKING GITHUB ACCOUNT -->
+      <button type="button" aria-haspopup="dialog" aria-label="Open your account settings"
+        class="flex min-w-0 items-center gap-3 rounded-md bg-zinc-200 px-3 py-2 text-zinc-900 transition-colors hover:bg-zinc-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-600"
+        @click="accountSettings?.open()">
+        <img v-if="user.avatar" :src="user.avatar" alt="" referrerpolicy="no-referrer"
+          class="h-10 w-10 shrink-0 rounded-full object-cover">
+
+        <span v-else aria-hidden="true"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-500 font-semibold text-white">
+          {{ user.username?.charAt(0).toUpperCase() || "?" }}
+        </span>
+
+        <span class="min-w-0 break-words text-left font-semibold">
+          {{ user.username }}
+        </span>
+      </button>
+
       <button type="button" class="ml-auto rounded-lg px-3 py-2 hover:bg-slate-700 disabled:opacity-50"
         :disabled="loggingOut" @click="handleLogout">
         {{ loggingOut ? 'Logging out…' : 'Log out' }}
@@ -103,7 +103,7 @@
         <DmInvitations ref="dmInvitations" @accepted="handleInvitationAccepted" />
       </aside>
     </div>
-
+    <AccountSettings ref="accountSettings" :user="user" />
     <dialog ref="dmDialog"
       class="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl bg-slate-900 p-6 text-slate-100 shadow-xl backdrop:bg-black/60"
       aria-labelledby="dm-dialog-title" @close="selectedDmUser = null">
@@ -200,6 +200,7 @@ import ChooseUsername from '../components/ChooseUsername.vue';
 import UserSearch from '../components/UserSearch.vue';
 import DmInvitationForm from '../components/DmInvitationForm.vue';
 import DmInvitations from '../components/DmInvitations.vue';
+import AccountSettings from "../components/AccountSettings.vue";
 
 const { user, loading, error, logout } = useAuth();
 const router = useRouter();
@@ -211,6 +212,7 @@ const forwardSource = ref(null);
 const forwardDestinationIds = ref([]);
 const forwarding = ref(false);
 const forwardError = ref('');
+const accountSettings = ref(null);
 
 async function handleLogout() {
   if (loggingOut.value) return;
