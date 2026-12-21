@@ -53,7 +53,7 @@
       </nav>
 
       <main class="min-w-0">
-        <RoomConversation v-if="selectedRoom" :key="selectedRoom.room_id" :room-id="String(selectedRoom.room_id)"
+        <RoomConversation v-if="selectedRoom" :key="`${selectedRoom.room_id}:${user.username}`" :room-id="String(selectedRoom.room_id)"
           :room-type="selectedRoom.type" :title="selectedRoom.name || 'Direct message'"
           :current-username="user.username" :dm-usernames="dmUsernames" @dm-request="startDm"
           @forward-request="openForwardDialog" />
@@ -103,7 +103,7 @@
         <DmInvitations ref="dmInvitations" @accepted="handleInvitationAccepted" />
       </aside>
     </div>
-    <AccountSettings ref="accountSettings" :user="user" />
+    <AccountSettings ref="accountSettings" :user="user" @renamed="handleUsernameRenamed" />
     <dialog ref="dmDialog"
       class="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl bg-slate-900 p-6 text-slate-100 shadow-xl backdrop:bg-black/60"
       aria-labelledby="dm-dialog-title" @close="selectedDmUser = null">
@@ -265,6 +265,23 @@ const forwardDestinations = computed(() =>
     ),
   ),
 );
+
+async function handleUsernameRenamed(username) {
+  user.value.username = username;
+
+  // Preserve the selected room under the new username's storage key.
+  try {
+    const key = roomStorageKey();
+
+    if (key && selectedRoom.value) {
+      localStorage.setItem(key, String(selectedRoom.value.room_id));
+    }
+  } catch {
+    // Room persistence may be unavailable in the browser.
+  }
+
+  await loadRooms();
+}
 
 function roomStorageKey() {
   const username = user.value?.username;

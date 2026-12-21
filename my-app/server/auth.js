@@ -700,6 +700,66 @@ export function registerAuthRoutes(app, frontendOrigin) {
     }
   });
 
+  app.patch("/api/me/username", express.json(), async (req, res) => {
+    if (req.get("origin") !== new URL(frontendOrigin).origin) {
+      return res.status(403).json({ error: "Invalid request origin." });
+    }
+
+    const userId = req.session?.userId;
+
+    if (userId == null) {
+      return res.status(401).json({ error: "Not signed in." });
+    }
+
+    const username =
+      typeof req.body?.username === "string" ? req.body.username.trim() : "";
+
+    if (!username || username.length > 30) {
+      return res.status(400).json({
+        error: "Choose a username between 1 and 30 characters.",
+      });
+    }
+
+    try {
+      const result = await pool.query(
+        `UPDATE users
+        SET username = $1
+        WHERE user_id = $2
+        AND username IS NOT NULL
+        AND EXISTS (
+           SELECT 1
+           FROM auth_accounts
+           WHERE user_id = $2
+         )
+        RETURNING username`,
+        [username, userId],
+      );
+
+      if (result.rows.length === 0) {
+        return res.status(401).json({
+          error: "Your account is unavailable. Please sign in again.",
+        });
+      }
+
+      return res.json(result.rows[0]);
+    } catch (error) {
+      if (
+        error.code === "23505" &&
+        error.constraint === "users_username_case_insensitive"
+      ) {
+        return res.status(409).json({
+          error: "That username is already taken.",
+        });
+      }
+
+      console.error("Could not change username:", error.code);
+
+      return res.status(500).json({
+        error: "Could not change your username. Please try again.",
+      });
+    }
+  });
+
   app.post("/api/me/username", express.json(), async (req, res) => {
     const userId = req.session?.userId;
 
