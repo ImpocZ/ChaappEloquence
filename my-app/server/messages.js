@@ -111,13 +111,17 @@ export function registerMessageRoutes(app, io) {
                $4::bigint IS NULL
                OR EXISTS (
                  SELECT 1
-                 FROM messages AS original
-                 JOIN memberships AS original_sender
-                   ON original_sender.membership_id =
-                      original.membership_id
-                 WHERE original.message_id = $4::bigint
-                   AND original_sender.room_id = memberships.room_id
-                   AND original.deleted_at IS NULL
+                FROM messages AS original
+                JOIN memberships AS original_sender
+                  ON original_sender.membership_id =
+                    original.membership_id
+                JOIN users AS original_user
+                  ON original_user.user_id = original_sender.user_id
+                WHERE original.message_id = $4::bigint
+                  AND original_sender.room_id = memberships.room_id
+                  AND original.deleted_at IS NULL
+                  AND original_user.deleted_at IS NULL
+                FOR SHARE OF original_user
                )
              )
            RETURNING message_id, membership_id, content,
@@ -225,6 +229,7 @@ export function registerMessageRoutes(app, io) {
                     END AS attachment,
                     users.username,
                     users.avatar_url AS avatar,
+                    (users.deleted_at IS NOT NULL) AS author_deleted,
                     (sender.user_id = viewer.user_id) AS is_own,
                     CASE
                         WHEN original.message_id IS NULL THEN NULL
@@ -404,6 +409,7 @@ export function registerMessageRoutes(app, io) {
               END AS attachment,
               users.username,
               users.avatar_url AS avatar,
+              (users.deleted_at IS NOT NULL) AS author_deleted,
               (sender.user_id = $1) AS is_own,
               CASE
                   WHEN original.message_id IS NULL THEN NULL
@@ -587,6 +593,7 @@ export function registerMessageRoutes(app, io) {
                   FROM
                       messages AS original
                       JOIN memberships AS author ON author.membership_id = original.membership_id
+                      JOIN users AS source_author ON source_author.user_id = author.user_id
                       JOIN rooms AS source_room ON source_room.room_id = author.room_id
                       JOIN memberships AS viewer ON viewer.room_id = source_room.room_id
                       JOIN users AS forwarding_user ON forwarding_user.user_id = viewer.user_id
@@ -598,12 +605,14 @@ export function registerMessageRoutes(app, io) {
                       AND viewer.membership_active = TRUE
                       AND forwarding_user.username IS NOT NULL
                       AND original.deleted_at IS NULL
+                      AND source_author.deleted_at IS NULL
                       AND (
                           original.content IS NOT NULL
                           OR attachment.message_id IS NOT NULL
                       )
-              ),
-              destinations AS (
+                  FOR SHARE OF source_author
+                ),
+                destinations AS (
                   SELECT
                       member.membership_id,
                       destination.room_id

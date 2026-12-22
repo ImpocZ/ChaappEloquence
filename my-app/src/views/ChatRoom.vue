@@ -53,10 +53,10 @@
       </nav>
 
       <main class="min-w-0">
-        <RoomConversation v-if="selectedRoom" :key="`${selectedRoom.room_id}:${user.username}`" :room-id="String(selectedRoom.room_id)"
-          :room-type="selectedRoom.type" :title="selectedRoom.name || 'Direct message'"
-          :current-username="user.username" :dm-usernames="dmUsernames" @dm-request="startDm"
-          @forward-request="openForwardDialog" />
+        <RoomConversation v-if="selectedRoom" :key="`${selectedRoom.room_id}:${user.username}`"
+          :room-id="String(selectedRoom.room_id)" :room-type="selectedRoom.type"
+          :title="selectedRoom.name || 'Direct message'" :current-username="user.username" :dm-usernames="dmUsernames"
+          @dm-request="startDm" @forward-request="openForwardDialog" />
 
         <p v-else-if="!roomsLoading">Select a conversation.</p>
       </main>
@@ -103,7 +103,8 @@
         <DmInvitations ref="dmInvitations" @accepted="handleInvitationAccepted" />
       </aside>
     </div>
-    <AccountSettings ref="accountSettings" :user="user" @renamed="handleUsernameRenamed" />
+    <AccountSettings ref="accountSettings" :user="user" @renamed="handleUsernameRenamed"
+      @deleted="handleAccountDeleted" />
     <dialog ref="dmDialog"
       class="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl bg-slate-900 p-6 text-slate-100 shadow-xl backdrop:bg-black/60"
       aria-labelledby="dm-dialog-title" @close="selectedDmUser = null">
@@ -265,6 +266,18 @@ const forwardDestinations = computed(() =>
     ),
   ),
 );
+
+function handleAccountDeleted() {
+  try {
+    const key = roomStorageKey();
+
+    if (key) localStorage.removeItem(key);
+  } catch {
+    // Browser storage may be unavailable.
+  }
+
+  window.location.replace("/");
+}
 
 async function handleUsernameRenamed(username) {
   user.value.username = username;
@@ -509,6 +522,7 @@ watch(
     });
 
     notificationSocket.on('user:ready', loadRooms);
+    notificationSocket.on("account:deleted", handleAccountDeleted);
     notificationSocket.on('rooms:changed', loadRooms);
 
     notificationSocket.on('user:ready', refreshInvitations);

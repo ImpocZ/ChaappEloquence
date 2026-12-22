@@ -12,6 +12,7 @@ import { setupRealtime } from "./realtime.js";
 import { fileURLToPath } from "node:url";
 import { registerDirectMessageRoutes } from "./directMessages.js";
 import { registerGifRoutes } from "./gifs.js";
+import { registerAccountRoutes } from "./accounts.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 3001);
@@ -27,9 +28,38 @@ const sessionMiddleware = session({
 app.use(sessionMiddleware);
 app.use(cors({ origin: frontendOrigin, credentials: true }));
 
+app.use(async (req, res, next) => {
+  const userId = req.session?.userId;
+
+  if (userId == null) return next();
+
+  try {
+    const result = await pool.query(
+      `SELECT 1
+       FROM users
+       WHERE user_id = $1
+         AND deleted_at IS NULL`,
+      [userId],
+    );
+
+    if (result.rows.length === 0) {
+      delete req.session.userId;
+    }
+
+    return next();
+  } catch {
+    console.error("Could not validate account session.");
+
+    return res.status(503).json({
+      error: "Could not check your session. Please try again.",
+    });
+  }
+});
+
 const httpServer = createServer(app);
 const io = setupRealtime(httpServer, sessionMiddleware, frontendOrigin);
 
+registerAccountRoutes(app, io, frontendOrigin);
 registerGifRoutes(app);
 registerAuthRoutes(app, frontendOrigin);
 registerRoomRoutes(app);

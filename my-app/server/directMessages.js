@@ -44,7 +44,8 @@ export function registerDirectMessageRoutes(app, io) {
         `SELECT user_id, username, avatar_url AS avatar
          FROM users
          WHERE lower(username) = lower($1)
-           AND user_id <> $2`,
+          AND user_id <> $2
+          AND deleted_at IS NULL`,
         [username, userId],
       );
 
@@ -105,7 +106,8 @@ export function registerDirectMessageRoutes(app, io) {
         `SELECT user_id, username, avatar_url AS avatar
          FROM users
          WHERE user_id <> $2
-           AND strpos(lower(username), lower($1)) > 0
+          AND deleted_at IS NULL
+          AND strpos(lower(username), lower($1)) > 0
          ORDER BY
            CASE
              WHEN lower(username) = lower($1) THEN 0
@@ -177,10 +179,11 @@ export function registerDirectMessageRoutes(app, io) {
       // Concurrent invitations involving this pair must wait.
       const usersResult = await db.query(
         `SELECT user_id, username
-         FROM users
-         WHERE user_id IN ($1, $2)
-         ORDER BY user_id
-         FOR UPDATE`,
+        FROM users
+        WHERE user_id IN ($1, $2)
+          AND deleted_at IS NULL
+        ORDER BY user_id
+        FOR UPDATE`,
         [userId, recipientId],
       );
 
@@ -313,8 +316,9 @@ export function registerDirectMessageRoutes(app, io) {
          FROM dm_invitations AS invitation
          JOIN users AS sender
            ON sender.user_id = invitation.sender_id
-         WHERE invitation.recipient_id = $1
-           AND invitation.status = 'pending'
+          WHERE invitation.recipient_id = $1
+            AND invitation.status = 'pending'
+            AND sender.deleted_at IS NULL
          ORDER BY invitation.created_at DESC, invitation.room_id DESC`,
         [userId],
       );
@@ -363,6 +367,37 @@ export function registerDirectMessageRoutes(app, io) {
 
         await db.query("BEGIN");
         transactionOpen = true;
+
+        const participantsResult = await db.query(
+          `SELECT user_id
+          FROM users
+          WHERE deleted_at IS NULL
+            AND user_id IN (
+              SELECT sender_id
+              FROM dm_invitations
+              WHERE room_id = $1
+                AND recipient_id = $2
+
+              UNION
+
+              SELECT recipient_id
+              FROM dm_invitations
+              WHERE room_id = $1
+                AND recipient_id = $2
+            )
+          ORDER BY user_id
+          FOR UPDATE`,
+          [roomId, userId],
+        );
+
+        if (participantsResult.rows.length !== 2) {
+          await db.query("ROLLBACK");
+          transactionOpen = false;
+
+          return res.status(404).json({
+            error: "Invitation unavailable or an account has been deleted.",
+          });
+        }
 
         const invitationResult = await db.query(
           `SELECT invitation.*, sender.username AS sender_username

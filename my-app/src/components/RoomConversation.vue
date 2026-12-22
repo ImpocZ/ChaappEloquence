@@ -97,10 +97,10 @@ async function loadMessages() {
         message => message.message_id === replyingTo.value.message_id,
       );
 
-      if (original?.deleted_at) {
+      if (original && !canUseMessage(original)) {
         replyingTo.value = null;
         sendError.value =
-          'The message you were replying to was deleted. Choose another reply.';
+          'That message is no longer available for replies.';
       }
     }
   } catch (err) {
@@ -116,15 +116,23 @@ function toggleMenu(messageId) {
     openMenuId.value === messageId ? null : messageId;
 }
 
+function canUseMessage(message) {
+  return (
+    !message.deleted_at &&
+    message.author_deleted === false
+  );
+}
+
 function canContact(message) {
   return (
+    canUseMessage(message) &&
     props.roomType === 'general' &&
-    !message.deleted_at &&
     Boolean(message.username) &&
     Boolean(props.currentUsername) &&
     message.username.toLowerCase() !== props.currentUsername.toLowerCase()
   );
 }
+
 function dmActionLabel(message) {
   const hasDm = props.dmUsernames.some(
     username =>
@@ -142,7 +150,7 @@ function requestDm(message) {
 }
 
 function requestForward(message) {
-  if (message.deleted_at || sending.value) return;
+  if (!canUseMessage(message) || sending.value) return;
 
   openMenuId.value = null;
   emit('forward-request', message);
@@ -402,7 +410,7 @@ onUnmounted(() => {
             <strong v-else>{{ message.username }}</strong>
           </div>
 
-          <div v-if="!message.deleted_at">
+          <div v-if="canUseMessage(message)">
             <button type="button" :aria-expanded="openMenuId === message.message_id" aria-label="Message options"
               @click="toggleMenu(message.message_id)">
               ⋯
