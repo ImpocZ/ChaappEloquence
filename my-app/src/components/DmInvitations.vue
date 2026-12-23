@@ -1,215 +1,212 @@
 <script setup>
-import { nextTick, onMounted, ref } from 'vue';
-
-const emit = defineEmits(['accepted']);
-
+import { nextTick, onMounted, ref, watch } from "vue";
+import ChatIcon from "./ChatIcon.vue";
+const emit = defineEmits(["accepted", "count"]);
 const invitations = ref([]);
 const selected = ref(null);
 const dialog = ref(null);
 const loading = ref(false);
 const busy = ref(false);
-const error = ref('');
-
+const error = ref("");
+let generation = 0;
+watch(
+  () => invitations.value.length,
+  (count) => emit("count", count),
+  { immediate: true },
+);
 async function loadInvitations() {
+  const request = ++generation;
   loading.value = true;
-  error.value = '';
-
+  error.value = "";
   try {
-    const response = await fetch('/api/dms/invitations', {
-      credentials: 'include',
+    const response = await fetch("/api/dms/invitations", {
+      credentials: "include",
     });
-
-    if (!response.ok) {
-      throw new Error('Could not load invitations.');
+    if (!response.ok) throw new Error("Could not load invitations.");
+    const data = await response.json();
+    if (request !== generation) return;
+    invitations.value = data;
+    if (selected.value && !busy.value) {
+      selected.value =
+        data.find(
+          (item) => String(item.room_id) === String(selected.value.room_id),
+        ) ?? null;
     }
-
-    invitations.value = await response.json();
   } catch (err) {
-    error.value = err.message;
+    if (request === generation) error.value = err.message;
   } finally {
-    loading.value = false;
+    if (request === generation) loading.value = false;
   }
 }
-
-async function openInvitation(invitation) {
-  selected.value = invitation;
-  error.value = '';
-
+async function open() {
+  selected.value = null;
   await nextTick();
-  dialog.value.showModal();
+  if (!dialog.value.open) dialog.value.showModal();
+  loadInvitations();
 }
-
-function closeDialog() {
-  if (!busy.value) dialog.value.close();
+function close() {
+  if (!busy.value) dialog.value?.close();
 }
-
 async function respond(decision) {
   if (busy.value || !selected.value) return;
-
   const roomId = selected.value.room_id;
   busy.value = true;
-  error.value = '';
-
+  error.value = "";
+  // Invalidate a GET started before this decision.
+  ++generation;
+  loading.value = false;
   try {
-    const response = await fetch(
-      `/api/dms/invitations/${roomId}/respond`,
-      {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision }),
-      },
-    );
-
+    const response = await fetch(`/api/dms/invitations/${roomId}/respond`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision }),
+    });
     if (!response.ok) {
-      throw new Error('Could not respond to invitation.');
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || "Could not respond to invitation.");
     }
-
+    ++generation;
+    loading.value = false;
     invitations.value = invitations.value.filter(
-      invitation => invitation.room_id !== roomId,
+      (item) => String(item.room_id) !== String(roomId),
     );
-
-    dialog.value.close();
-
-    if (decision === 'accepted') emit('accepted', roomId);
+    selected.value = null;
+    if (decision === "accepted") {
+      dialog.value.close();
+      emit("accepted", roomId);
+    }
   } catch (err) {
     error.value = err.message;
   } finally {
     busy.value = false;
   }
 }
-
 onMounted(loadInvitations);
-defineExpose({
-  refresh: loadInvitations,
-});
+defineExpose({ refresh: loadInvitations, open });
 </script>
-
 <template>
-  <section
-    class="rounded-xl border border-yellow-300 bg-yellow-100 p-3 text-yellow-950"
-    aria-labelledby="invitation-heading"
+  <dialog
+    ref="dialog"
+    class="chat-dialog"
+    aria-labelledby="requests-title"
+    @close="selected = null"
+    @cancel="busy && $event.preventDefault()"
   >
-    <header class="flex flex-wrap items-center justify-between gap-2">
-      <h2 id="invitation-heading" class="text-sm font-bold">
-        <span
-          v-if="invitations.length"
-          class="mr-1 font-black text-red-700"
-          aria-hidden="true"
-        >!</span>
-        Requests ({{ invitations.length }})
+    <header class="mb-5 flex items-center justify-between gap-3">
+      <h2 id="requests-title" class="font-semibold">
+        {{ selected ? "DM request" : "Message requests"
+        }}<span v-if="!selected" class="ml-2 text-sm text-[var(--muted)]">{{
+          invitations.length
+        }}</span>
       </h2>
-
-      <button v-if="error"
+      <button
         type="button"
-        class="rounded px-2 py-1 text-xs hover:bg-yellow-200 disabled:opacity-50"
+        class="icon-button"
+        autofocus
+        aria-label="Close requests"
+        :disabled="busy"
+        @click="close"
+      >
+        <ChatIcon name="close" />
+      </button>
+    </header>
+    <p v-if="error" role="alert" class="mb-3 text-sm text-[var(--danger)]">
+      {{ error }}
+      <button
+        type="button"
+        class="underline"
         :disabled="loading || busy"
         @click="loadInvitations"
       >
         Retry
       </button>
-    </header>
-
-    <p v-if="error" class="mt-2 text-sm text-red-800" role="alert">
-      {{ error }}
     </p>
-
-    <p v-if="loading" class="mt-2 text-sm" role="status">
-      Loading…
-    </p>
-
-    <ul class="mt-2 space-y-1">
-      <li
-        v-for="invitation in invitations"
-        :key="invitation.room_id"
-      >
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 rounded-lg p-2 text-left hover:bg-yellow-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-yellow-800"
-          aria-haspopup="dialog"
-          @click="openInvitation(invitation)"
-        >
-          <img
-            v-if="invitation.avatar"
-            :src="invitation.avatar"
-            class="h-8 w-8 shrink-0 rounded-full object-cover"
-            alt=""
-            referrerpolicy="no-referrer"
-          >
-          <span
-            v-else
-            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-yellow-300 font-bold"
-            aria-hidden="true"
-          >
-            {{ invitation.username?.charAt(0).toUpperCase() || '?' }}
-          </span>
-
-          <span class="min-w-0 break-words text-sm font-medium">
-            {{ invitation.username }}
-          </span>
-        </button>
-      </li>
-    </ul>
-
-    <p
-      v-if="!loading && !error && !invitations.length"
-      class="mt-2 text-sm"
-    >
-      No pending requests.
-    </p>
-  </section>
-
-  <dialog
-    ref="dialog"
-    class="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-black/50"
-    aria-labelledby="request-dialog-heading"
-    @close="selected = null"
-    @cancel="busy && $event.preventDefault()"
-  >
     <template v-if="selected">
-      <header class="flex items-center justify-between gap-3">
-        <h2 id="request-dialog-heading" class="min-w-0 break-words font-bold">
-          DM request from {{ selected.username }}
-        </h2>
-
-        <button
-          type="button"
-          class="shrink-0 rounded px-2 py-1 text-sm hover:bg-slate-100 disabled:opacity-50"
-          :disabled="busy"
-          autofocus
-          @click="closeDialog"
-        >
-          Close
-        </button>
-      </header>
-
-      <p class="my-5 whitespace-pre-wrap break-words rounded-lg bg-yellow-50 p-3">
+      <div class="flex items-center gap-3">
+        <img
+          v-if="selected.avatar"
+          :src="selected.avatar"
+          alt=""
+          referrerpolicy="no-referrer"
+          class="h-10 w-10 rounded-full object-cover"
+        /><span
+          v-else
+          class="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-400/30 text-[var(--accent)]"
+          >{{ selected.username?.charAt(0).toUpperCase() }}</span
+        ><strong class="min-w-0 break-words">{{ selected.username }}</strong>
+      </div>
+      <p
+        class="my-5 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--line)] bg-[var(--panel)] p-4 text-sm leading-relaxed"
+      >
         {{ selected.intro_message }}
       </p>
-
-      <p v-if="error" class="mb-3 text-sm text-red-800" role="alert">
-        {{ error }}
-      </p>
-
-      <div class="flex justify-end gap-2" :aria-busy="busy">
+      <div class="flex flex-wrap justify-end gap-2" :aria-busy="busy">
         <button
           type="button"
-          class="rounded-lg bg-red-800 px-4 py-2 font-medium text-white hover:bg-red-900 disabled:opacity-50"
+          class="chat-button mr-auto"
+          :disabled="busy"
+          @click="selected = null"
+        >
+          Back</button
+        ><button
+          type="button"
+          class="chat-button text-[var(--danger)]"
           :disabled="busy"
           @click="respond('declined')"
         >
-          Deny
-        </button>
-
-        <button
+          Deny</button
+        ><button
           type="button"
-          class="rounded-lg bg-green-800 px-4 py-2 font-medium text-white hover:bg-green-900 disabled:opacity-50"
+          class="chat-button border-transparent bg-indigo-600 text-white hover:!bg-indigo-500"
           :disabled="busy"
           @click="respond('accepted')"
         >
-          Accept
+          {{ busy ? "Saving…" : "Accept" }}
         </button>
       </div>
+    </template>
+    <template v-else>
+      <p v-if="loading" role="status" class="mb-3 text-sm text-[var(--muted)]">
+        Checking requests…
+      </p>
+      <ul class="divide-y divide-[var(--line)]">
+        <li v-for="invitation in invitations" :key="invitation.room_id">
+          <button
+            type="button"
+            class="flex min-h-16 w-full items-center gap-3 rounded-md p-3 text-left hover:bg-[var(--hover)]"
+            @click="
+              selected = invitation;
+              error = '';
+            "
+          >
+            <img
+              v-if="invitation.avatar"
+              :src="invitation.avatar"
+              alt=""
+              referrerpolicy="no-referrer"
+              class="h-10 w-10 shrink-0 rounded-full object-cover"
+            /><span
+              v-else
+              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-400/30 text-[var(--accent)]"
+              >{{ invitation.username?.charAt(0).toUpperCase() || "?" }}</span
+            ><span class="min-w-0 flex-1"
+              ><span class="block break-words text-sm font-semibold">{{
+                invitation.username
+              }}</span
+              ><span class="block text-xs text-[var(--muted)]"
+                >Wants to start a conversation</span
+              ></span
+            ><ChatIcon name="chevron" class="-rotate-90" />
+          </button>
+        </li>
+      </ul>
+      <p
+        v-if="!loading && !error && !invitations.length"
+        class="py-10 text-center text-sm text-[var(--muted)]"
+      >
+        You're all caught up. No pending requests.
+      </p>
     </template>
   </dialog>
 </template>

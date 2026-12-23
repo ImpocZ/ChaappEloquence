@@ -1,0 +1,117 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Shared palette. Tailwind utilities remain responsible for component layout. */
+:root {
+  color-scheme: dark;
+  --app-bg: #111113;
+  --surface: #18181b;
+  --panel: #222226;
+  --hover: #2d2d33;
+  --line: #343439;
+  --ink: #f4f4f5;
+  --muted: #a1a1aa;
+  --accent: #a5a3ff;
+  --selected: #343451;
+  --danger: #fca5a5;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --app-bg: #f4f4f7;
+  --surface: #ffffff;
+  --panel: #f1f1f5;
+  --hover: #e6e6ee;
+  --line: #d7d7e0;
+  --ink: #202027;
+  --muted: #626271;
+  --accent: #5146b9;
+  --selected: #e7e5ff;
+  --danger: #b91c1c;
+}
+@layer base {
+  html {
+    font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+    background: var(--app-bg);
+    color: var(--ink);
+  }
+  body {
+    margin: 0;
+    min-width: 280px;
+  }
+  #app {
+    min-height: 100dvh;
+    width: 100%;
+  }
+  button:not(:disabled),
+  select {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+  input,
+  textarea {
+    min-width: 0;
+  }
+  ::selection {
+    background: #6366f155;
+  }
+}
+@layer components {
+  .icon-button {
+    @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-40;
+    color: var(--muted);
+  }
+  .icon-button:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+  .chat-button {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors disabled:opacity-40;
+    border-color: var(--line);
+  }
+  .chat-button:hover {
+    background: var(--hover);
+  }
+  .chat-field {
+    @apply w-full rounded-md border px-3 py-2 outline-none;
+    border-color: var(--line);
+    background: var(--panel);
+    color: var(--ink);
+  }
+  .chat-field:focus {
+    border-color: var(--accent);
+  }
+  .chat-dialog {
+    @apply m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-md border p-5 text-left shadow-2xl;
+    border-color: var(--line);
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .chat-dialog::backdrop {
+    background: #0009;
+    backdrop-filter: blur(4px);
+  }
+  .chat-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+  /* Existing search/picker components inherit the new chat surfaces. */
+  .chat-shell input:not([type="checkbox"]),
+  .chat-shell textarea {
+    @apply rounded-md border px-3 py-2;
+    border-color: var(--line);
+    background: var(--panel);
+    color: var(--ink);
+  }
+}

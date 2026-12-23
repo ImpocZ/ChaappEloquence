@@ -151,8 +151,16 @@ async function saveUsername() {
 const dialog = ref(null);
 
 const providers = [
-  { id: "github", name: "GitHub", logo: "" },
-  { id: "google", name: "Google", logo: "" },
+  {
+    id: "github",
+    name: "GitHub",
+    logo: `${import.meta.env.BASE_URL}icons/github.svg`,
+  },
+  {
+    id: "google",
+    name: "Google",
+    logo: `${import.meta.env.BASE_URL}icons/google.svg`,
+  },
 ];
 
 function isLinked(provider) {
@@ -272,7 +280,7 @@ defineExpose({ open });
                 <div
                   class="flex h-10 w-10 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-800 sm:justify-self-start">
                   <img v-if="provider.logo" :src="provider.logo" :alt="`${provider.name} logo`"
-                    class="h-6 w-6 object-contain">
+                    class="h-8 w-8 rounded bg-white object-contain p-1">
 
                   <span v-else aria-hidden="true" class="text-xs text-zinc-400">
                     Logo
