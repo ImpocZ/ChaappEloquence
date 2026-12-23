@@ -703,10 +703,19 @@ export function registerAuthRoutes(app, frontendOrigin) {
   });
 
   app.patch("/api/me/username", express.json(), async (req, res) => {
-    if (req.get("origin") !== new URL(frontendOrigin).origin) {
-      return res.status(403).json({ error: "Invalid request origin." });
-    }
+    const receivedOrigin = req.get("origin");
+    const expectedOrigin = new URL(frontendOrigin).origin;
 
+    if (receivedOrigin !== expectedOrigin) {
+      console.warn("Rename origin check:", {
+        received: receivedOrigin,
+        expected: expectedOrigin,
+      });
+
+      return res.status(403).json({
+        error: "Invalid request origin.",
+      });
+    }
     const userId = req.session?.userId;
 
     if (userId == null) {

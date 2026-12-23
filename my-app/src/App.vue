@@ -1,9 +1,9 @@
 <script setup>
-//import Landing from './views/Landing.vue'
+import { useVisualViewport } from "./composables/useVisualViewport";
+
+useVisualViewport();
 </script>
 
 <template>
   <RouterView />
 </template>
-
-
