@@ -1,4 +1,4 @@
-import { ref, onMounted } from 'vue';
+import { ref, onMounted } from "vue";
 
 export function useAuth() {
   const user = ref(null);
@@ -7,8 +7,8 @@ export function useAuth() {
 
   onMounted(async () => {
     try {
-      const res = await fetch('/api/me', {
-        credentials: 'include',
+      const res = await fetch("/api/me", {
+        credentials: "include",
       });
 
       if (res.status === 401) {
@@ -21,12 +21,26 @@ export function useAuth() {
 
       user.value = await res.json();
     } catch (err) {
-      console.error('Could not check the session:', err);
-      error.value = 'Could not check your sign-in status.';
+      console.error("Could not check the session:", err);
+      error.value = "Could not check your sign-in status.";
     } finally {
       loading.value = false;
     }
   });
 
-  return { user, loading, error };
+  async function logout() {
+    const response = await fetch("/api/logout", {
+      method: "POST",
+      credentials: "include",
+    });
+
+    if (!response.ok) {
+      throw new Error("Could not log out. Please try again.");
+    }
+
+    user.value = null;
+    error.value = null;
+  }
+
+  return { user, loading, error, logout };
 }
