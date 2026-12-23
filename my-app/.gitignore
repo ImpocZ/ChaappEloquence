@@ -28,3 +28,4 @@ my-app/server/.env
 *.sw?
 
 chatting_app_backup.sql
+temp.sql

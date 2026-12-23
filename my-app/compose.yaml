@@ -59,6 +59,10 @@ services:
       GITHUB_CLIENT_SECRET: "${GITHUB_CLIENT_SECRET:?Set GITHUB_CLIENT_SECRET in your env file}"
       SECRET_KEY1: "${SECRET_KEY1:?Set SECRET_KEY1 in your env file}"
       SECRET_KEY2: "${SECRET_KEY2:?Set SECRET_KEY2 in your env file}"
+      GIF_API_KEY: "${GIF_API_KEY:?Set GIF_API_KEY in your env file}"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID in your env file}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET in your env file}"
+      GOOGLE_CALLBACK_URL: "${GOOGLE_CALLBACK_URL:?Set GOOGLE_CALLBACK_URL in your env file}"
 
 volumes:
   postgres_data:
