@@ -14,8 +14,8 @@
       <div class="flex items-center gap-2">
         <button type="button" class="icon-button lg:hidden" aria-label="Toggle light or dark mode" @click="toggleTheme">
           <ChatIcon :name="theme === 'system'
-              ? 'sun'
-              : theme === 'light' ? 'sun' : 'moon'
+            ? 'sun'
+            : theme === 'light' ? 'sun' : 'moon'
             " />
         </button>
         <label class="hidden items-center gap-1 text-[var(--muted)] lg:flex">
@@ -67,29 +67,41 @@
               requestCount }}</span>
         </button>
       </nav>
-      <div class="flex items-center gap-2 px-3 py-3">
-        <label class="sr-only" for="mobile-conversation">Select conversation</label>
-        <select id="mobile-conversation" :value="selectedRoom ? String(selectedRoom.room_id) : ''"
-          class="chat-field flex-1" @change="selectMobileRoom">
-          <option v-if="!mobileRooms.length" value="">
-            {{
-              roomsLoading ? "Loading conversations…" : "No conversations yet"
-            }}
-          </option>
-          <option v-for="room in mobileRooms" :key="room.room_id" :value="String(room.room_id)">
-            {{ room.type === "general" ? "# " : ""
-            }}{{ room.name || "Direct message" }}
-          </option>
-        </select>
-        <button v-if="mobileSection === 'dm'" type="button" class="icon-button" aria-label="Find a user"
-          aria-haspopup="dialog" @click="searchDialog?.showModal()">
-          <ChatIcon name="search" />
-        </button>
+      <div class="flex min-w-0 items-center gap-2 px-3 py-3">
+        <template v-if="mobileSection === 'general'">
+          <label class="sr-only" for="mobile-conversation">Select general room</label>
+          <select id="mobile-conversation" :value="selectedRoom?.type === 'general' ? String(selectedRoom.room_id) : ''"
+            class="chat-field min-w-0 flex-1" @change="selectMobileRoom">
+            <option v-if="!generalRooms.length" value="">
+              {{ roomsLoading ? 'Loading rooms…' : 'No rooms available' }}
+            </option>
+            <option v-for="room in generalRooms" :key="room.room_id" :value="String(room.room_id)">
+              # {{ room.name }}
+            </option>
+          </select>
+        </template>
+
+        <template v-else>
+          <button v-if="!mobileDmListOpen" type="button" class="icon-button shrink-0"
+            aria-label="Back to direct messages" @click="mobileDmListOpen = true">
+            <ChatIcon name="chevron" class="rotate-90" />
+          </button>
+          <h2 class="min-w-0 flex-1 truncate text-sm font-semibold">
+            {{ mobileDmListOpen ? 'Direct messages' : selectedRoom?.name || 'Direct message' }}
+          </h2>
+          <button type="button" class="icon-button shrink-0" aria-label="Find a user" aria-haspopup="dialog"
+            @click="searchDialog?.showModal()">
+            <ChatIcon name="search" />
+          </button>
+        </template>
       </div>
     </div>
 
     <div
       class="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[11rem_minmax(0,1fr)_13rem] xl:grid-cols-[14rem_minmax(0,1fr)_16rem]">
+      <MobileDmList v-if="mobileSection === 'dm' && mobileDmListOpen" class="lg:hidden" :rooms="directMessages"
+        :loading="roomsLoading" :selected-room-id="selectedRoom?.room_id" @select="selectRoom"
+        @find-user="searchDialog?.showModal()" />
       <aside class="hidden min-h-0 flex-col border-r border-[var(--line)] lg:flex">
         <h2 class="px-4 pb-4 pt-5 text-sm font-semibold">General rooms</h2>
         <nav aria-label="General rooms" class="chat-scroll min-h-0 flex-1 space-y-1 overflow-y-auto px-3">
@@ -112,13 +124,14 @@
               user.username?.charAt(0).toUpperCase() }}</span>
           <span class="min-w-0 flex-1 break-words text-sm font-semibold">{{
             user.username
-          }}</span>
+            }}</span>
           <ChatIcon name="settings" class="shrink-0 text-[var(--muted)]" />
         </button>
       </aside>
 
-      <main class="flex min-h-0 min-w-0 flex-col">
-        <RoomConversation v-if="selectedRoom" :key="`${selectedRoom.room_id}:${user.username}`"
+      <main class="min-h-0 min-w-0 flex-col"
+        :class="mobileSection === 'dm' && mobileDmListOpen ? 'hidden lg:flex' : 'flex'">
+        <RoomConversation v-if="selectedRoom" :key="`${selectedRoom.room_id}:${user.username}:${conversationVisit}`"
           :room-id="String(selectedRoom.room_id)" :room-type="selectedRoom.type"
           :title="selectedRoom.name || 'Direct message'" :current-username="user.username" :dm-usernames="dmUsernames"
           @dm-request="startDm" @forward-request="openForwardDialog" />
@@ -288,7 +301,7 @@ import UserSearch from "../components/UserSearch.vue";
 import DmInvitationForm from "../components/DmInvitationForm.vue";
 import DmInvitations from "../components/DmInvitations.vue";
 import AccountSettings from "../components/AccountSettings.vue";
-
+import MobileDmList from "../components/MobileDmList.vue";
 import ChatIcon from "../components/ChatIcon.vue";
 import { useTheme } from "../composables/useTheme";
 
@@ -307,6 +320,8 @@ const forwardDestinationIds = ref([]);
 const forwarding = ref(false);
 const forwardError = ref("");
 const accountSettings = ref(null);
+const mobileDmListOpen = ref(false);
+const conversationVisit = ref(0);
 
 function toggleTheme() {
   const currentlyDark =
@@ -448,7 +463,7 @@ async function handleInvitationAccepted(roomId) {
     (room) => String(room.room_id) === String(roomId),
   );
 
-  if (acceptedRoom) selectedRoom.value = acceptedRoom;
+  if (acceptedRoom) selectRoom(acceptedRoom);
 }
 
 async function openDmDialog(person) {
@@ -483,7 +498,7 @@ async function startDm(username) {
 
   if (existingRoom) {
     closeDmDialog();
-    selectedRoom.value = existingRoom;
+    selectRoom(existingRoom);
     return;
   }
 
@@ -581,27 +596,36 @@ async function forwardMessage() {
   }
 }
 
-const mobileRooms = computed(() =>
-  mobileSection.value === "general" ? generalRooms.value : directMessages.value,
-);
 function selectRoom(room) {
+  if (mobileDmListOpen.value && room.type === "dm") {
+    conversationVisit.value++;
+  }
   selectedRoom.value = room;
   mobileSection.value = room.type;
+  mobileDmListOpen.value = false;
 }
+
 function showSection(type) {
   mobileSection.value = type;
-  if (selectedRoom.value?.type !== type) {
-    selectedRoom.value =
-      (type === "general" ? generalRooms.value : directMessages.value)[0] ??
-      null;
+
+  if (type === "dm") {
+    mobileDmListOpen.value = true;
+    return;
+  }
+
+  mobileDmListOpen.value = false;
+  if (selectedRoom.value?.type !== "general") {
+    selectedRoom.value = generalRooms.value[0] ?? null;
   }
 }
+
 function selectMobileRoom(event) {
-  const room = rooms.value.find(
-    (room) => String(room.room_id) === event.target.value,
+  const room = generalRooms.value.find(
+    room => String(room.room_id) === event.target.value,
   );
   if (room) selectRoom(room);
 }
+
 function chooseDmUser(person) {
   searchDialog.value?.close();
   startDm(person.username);

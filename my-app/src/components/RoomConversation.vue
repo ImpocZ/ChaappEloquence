@@ -32,6 +32,8 @@ const deleteError = ref("");
 const gifDialog = ref(null);
 const gifPickerOpen = ref(false);
 const selectedGif = ref(null);
+const deleteDialog = ref(null);
+const messageToDelete = ref(null);
 
 function formatTime(value) {
   return new Date(value).toLocaleTimeString([], {
@@ -257,14 +259,23 @@ async function selectGif(gif) {
   draftInput.value?.focus({ preventScroll: true });
 }
 
-async function deleteMessage(message) {
+// Changed to a dialogue to avoid problems with prompt() and confirm()
+function deleteMessage(message) {
   if (!message.is_own || message.deleted_at || deleting.value) return;
+  if (!deleteDialog.value || deleteDialog.value.open) return;
 
-  if (!window.confirm("Delete this message?")) return;
+  messageToDelete.value = message;
+  deleteError.value = "";
+  openMenuId.value = null;
+  deleteDialog.value.showModal();
+}
+
+async function confirmDeleteMessage() {
+  const message = messageToDelete.value;
+  if (!message || deleting.value) return;
 
   deleting.value = true;
   deleteError.value = "";
-  openMenuId.value = null;
 
   try {
     const response = await fetch(
@@ -280,6 +291,7 @@ async function deleteMessage(message) {
       throw new Error(data.error || "Could not delete the message.");
     }
 
+    deleteDialog.value.close();
     await loadMessages();
   } catch (err) {
     deleteError.value = err.message;
@@ -654,6 +666,33 @@ onUnmounted(() => {
         </button>
       </header>
       <GifPicker v-if="gifPickerOpen" @select="selectGif" />
+    </dialog>
+    <dialog ref="deleteDialog" class="chat-dialog !max-w-sm" aria-labelledby="delete-message-title"
+      aria-describedby="delete-message-description" :aria-busy="deleting" @cancel="deleting && $event.preventDefault()"
+      @close="messageToDelete = null; deleteError = ''">
+      <h2 id="delete-message-title" class="text-lg font-semibold">
+        Delete message?
+      </h2>
+
+      <p id="delete-message-description" class="mt-3 text-sm text-[var(--muted)]">
+        This message will be deleted from the conversation.
+        You cannot undo this.
+      </p>
+
+      <p v-if="deleteError" role="alert" class="mt-3 text-sm text-[var(--danger)]">
+        {{ deleteError }}
+      </p>
+
+      <div class="mt-6 flex justify-end gap-2">
+        <button type="button" class="chat-button" autofocus :disabled="deleting" @click="deleteDialog.close()">
+          Cancel
+        </button>
+
+        <button type="button" class="chat-button border-transparent bg-red-700 text-white hover:bg-red-800"
+          :disabled="deleting" @click="confirmDeleteMessage">
+          {{ deleting ? "Deleting…" : "Delete message" }}
+        </button>
+      </div>
     </dialog>
   </section>
 </template>
