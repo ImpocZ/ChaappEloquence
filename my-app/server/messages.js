@@ -31,8 +31,16 @@ export function registerMessageRoutes(app, io) {
       return res.status(400).json({ error: "Invalid room ID." });
     }
 
-    const content =
-      typeof req.body?.content === "string" ? req.body.content.trim() : "";
+    const submittedContent =
+      typeof req.body?.content === "string" ? req.body.content : "";
+
+    if (submittedContent.length > 2000) {
+      return res.status(400).json({
+        error: "Keep messages within 2,000 characters.",
+      });
+    }
+
+    const content = submittedContent.trim();
 
     const gifSlug = req.body?.gif_slug ?? null;
     const replyToMessageId = req.body?.reply_to_message_id ?? null;
@@ -657,11 +665,9 @@ export function registerMessageRoutes(app, io) {
         );
         const source = sourceResult.rows[0];
         if (!source) {
-          return res
-            .status(403)
-            .json({
-              error: "The source message is unavailable for forwarding.",
-            });
+          return res.status(403).json({
+            error: "The source message is unavailable for forwarding.",
+          });
         }
         const allowed = await db.query(
           `SELECT destination.room_id

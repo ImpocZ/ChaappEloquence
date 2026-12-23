@@ -154,8 +154,55 @@ async function loadMessages() {
   }
 }
 
-function toggleMenu(messageId) {
-  openMenuId.value = openMenuId.value === messageId ? null : messageId;
+async function toggleMenu(messageId) {
+  openMenuId.value =
+    openMenuId.value === messageId ? null : messageId;
+
+  // Only scroll when opening a menu on a phone.
+  if (
+    openMenuId.value === null ||
+    !window.matchMedia("(max-width: 639px)").matches
+  ) {
+    return;
+  }
+
+  // Wait until Vue has displayed the buttons.
+  await nextTick();
+
+  if (openMenuId.value !== messageId) return;
+
+  const list = messageList.value;
+  const menu = document.getElementById(
+    `${messageElementId(messageId)}-options`,
+  );
+
+  if (!list || !menu) return;
+
+  const listBounds = list.getBoundingClientRect();
+  const menuBounds = menu.getBoundingClientRect();
+
+  const visibleTop = listBounds.top + list.clientTop + 8;
+  const visibleBottom =
+    listBounds.top + list.clientTop + list.clientHeight - 8;
+
+  let distance = 0;
+
+  if (menuBounds.bottom > visibleBottom) {
+    distance = menuBounds.bottom - visibleBottom;
+  } else if (menuBounds.top < visibleTop) {
+    distance = menuBounds.top - visibleTop;
+  }
+
+  if (distance !== 0) {
+    list.scrollBy({
+      top: distance,
+      behavior: window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches
+        ? "auto"
+        : "smooth",
+    });
+  }
 }
 
 function canUseMessage(message) {
@@ -481,24 +528,31 @@ onUnmounted(() => {
           </div>
         </header>
         <div v-if="openMenuId === message.message_id && canUseMessage(message)"
-          class="my-3 flex flex-wrap gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] p-1">
-          <button type="button" class="chat-button border-transparent" :disabled="sending"
+          :id="`${messageElementId(message.message_id)}-options`"
+          class="my-3 grid w-full grid-cols-2 gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] p-1 sm:ml-auto sm:flex sm:w-fit sm:max-w-full sm:flex-wrap">
+          <button type="button" class="chat-button w-full border-transparent sm:w-auto" :disabled="sending"
             @click="selectReply(message)">
-            <ChatIcon name="reply" class="!h-4 !w-4" />Reply
+            <ChatIcon name="reply" class="!h-4 !w-4" />
+            Reply
           </button>
-          <button type="button" class="chat-button border-transparent" :disabled="sending"
+
+          <button type="button" class="chat-button w-full border-transparent sm:w-auto" :disabled="sending"
             @click="requestForward(message)">
-            <ChatIcon name="forward" class="!h-4 !w-4" />Forward
+            <ChatIcon name="forward" class="!h-4 !w-4" />
+            Forward
           </button>
-          <button v-if="canContact(message)" type="button" class="chat-button border-transparent"
-            @click="requestDm(message)">
-            <ChatIcon name="chat" class="!h-4 !w-4" />{{
-              dmActionLabel(message)
-            }}
+
+          <button v-if="canContact(message)" type="button"
+            class="chat-button col-span-2 w-full border-transparent sm:w-auto" @click="requestDm(message)">
+            <ChatIcon name="chat" class="!h-4 !w-4" />
+            {{ dmActionLabel(message) }}
           </button>
-          <button v-if="message.is_own" type="button" class="chat-button border-transparent text-[var(--danger)]"
+
+          <button v-if="message.is_own" type="button"
+            class="chat-button col-span-2 w-full border-transparent text-[var(--danger)] hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300 sm:w-auto"
             :disabled="deleting" @click="deleteMessage(message)">
-            <ChatIcon name="trash" class="!h-4 !w-4" />Delete
+            <ChatIcon name="trash" class="!h-4 !w-4" />
+            Delete
           </button>
         </div>
         <div class="mt-2 min-w-0 pl-12 text-sm leading-relaxed">
@@ -514,7 +568,7 @@ onUnmounted(() => {
                 :aria-label="`Jump to original message by ${message.reply.username}`"
                 @click="jumpToMessage(message.reply.message_id)">
                 <strong class="block break-words text-xs text-[var(--accent)]">{{ message.reply.username
-                  }}</strong><span v-if="message.reply.content" class="block break-words text-xs">{{
+                }}</strong><span v-if="message.reply.content" class="block break-words text-xs">{{
                     message.reply.content }}</span><img v-if="message.reply.attachment"
                   :src="message.reply.attachment.url" alt="GIF in original message" width="80" height="60"
                   class="mt-1 h-[60px] w-20 rounded object-contain" />
@@ -563,7 +617,7 @@ onUnmounted(() => {
       <div
         class="flex min-w-0 items-center gap-2 rounded-md border border-[var(--line)] bg-[var(--panel)] px-3 py-1.5 focus-within:border-[var(--accent)]">
         <label for="message-draft" class="sr-only">Message</label>
-        <textarea id="message-draft" ref="draftInput" v-model="draft" rows="1" :disabled="sending"
+        <textarea id="message-draft" ref="draftInput" v-model="draft" rows="1" :disabled="sending" maxlength="2000"
           :placeholder="`Message ${props.roomType === 'general' ? '#' : ''}${props.title}`" autocomplete="off"
           class="min-w-0 flex-1 resize-none overflow-y-hidden whitespace-pre-wrap break-words border-0 bg-transparent px-0 py-2 text-base leading-6 outline-none placeholder:text-[var(--muted)] sm:text-sm"
           @keydown="handleDraftKeydown"></textarea>
@@ -578,6 +632,12 @@ onUnmounted(() => {
           <ChatIcon name="send" />
         </button>
       </div>
+      <p class="mt-1 text-right text-xs" :class="draft.length >= 1800
+        ? 'text-amber-600 dark:text-amber-400'
+        : 'text-[var(--muted)]'
+        ">
+        {{ draft.length }} / 2000
+      </p>
       <p v-if="sendError" role="alert" class="mt-2 text-sm text-[var(--danger)]">
         {{ sendError }}
       </p>
