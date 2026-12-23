@@ -2,6 +2,12 @@
 import express from "express";
 import { pool } from "./db.js";
 import { getGifBySlug } from "./gifs.js";
+import {
+  checkSendLimits,
+  finalizeSendLimits,
+  lockSendingUsers,
+  sendLimitResponse,
+} from "./sendLimits.js";
 
 function isValidId(value) {
   return (
@@ -54,28 +60,57 @@ export function registerMessageRoutes(app, io) {
       });
     }
 
+    let db;
+    let transactionOpen = false;
     try {
+      db = await pool.connect();
+      await db.query("BEGIN");
+      transactionOpen = true;
+      if (!(await lockSendingUsers(db, userId, replyToMessageId))) {
+        return res
+          .status(403)
+          .json({ error: "An active account and nickname are required." });
+      }
+      const permission = await db.query(
+        `SELECT 1 FROM memberships
+         WHERE user_id = $1 AND room_id = $2 AND membership_active = TRUE`,
+        [userId, roomId],
+      );
+      if (!permission.rows.length) {
+        return res
+          .status(403)
+          .json({ error: "Active room membership is required." });
+      }
+      // Reject missing/deleted reply targets before issuing a spam penalty.
+      if (replyToMessageId !== null) {
+        const target = await db.query(
+          `SELECT original.message_id
+           FROM messages AS original
+           JOIN memberships AS author ON author.membership_id = original.membership_id
+           JOIN users ON users.user_id = author.user_id
+           WHERE original.message_id = $1 AND author.room_id = $2
+             AND original.deleted_at IS NULL AND users.deleted_at IS NULL
+           FOR SHARE OF original`,
+          [replyToMessageId, roomId],
+        );
+        if (!target.rows.length) {
+          return res
+            .status(403)
+            .json({ error: "That message is unavailable for replies." });
+        }
+      }
+      const denial = await checkSendLimits(db, userId, {
+        content,
+        gifKey: gifSlug,
+      });
+      if (denial) {
+        await db.query("COMMIT");
+        transactionOpen = false;
+        return sendLimitResponse(res, denial);
+      }
       let gif = null;
 
       if (gifSlug !== null) {
-        // Check permission before spending a KLIPY request.
-        const permission = await pool.query(
-          `SELECT 1
-           FROM memberships
-           JOIN users ON users.user_id = memberships.user_id
-           WHERE memberships.user_id = $1
-             AND memberships.room_id = $2
-             AND memberships.membership_active = TRUE
-             AND users.username IS NOT NULL`,
-          [userId, roomId],
-        );
-
-        if (permission.rows.length === 0) {
-          return res.status(403).json({
-            error: "A nickname and active room membership are required.",
-          });
-        }
-
         try {
           gif = await getGifBySlug(gifSlug);
         } catch (error) {
@@ -93,7 +128,7 @@ export function registerMessageRoutes(app, io) {
         }
       }
 
-      const result = await pool.query(
+      const result = await db.query(
         `WITH saved_message AS (
            INSERT INTO messages (
              membership_id,
@@ -107,6 +142,7 @@ export function registerMessageRoutes(app, io) {
              AND memberships.room_id = $3
              AND memberships.membership_active = TRUE
              AND users.username IS NOT NULL
+             AND users.deleted_at IS NULL
              AND (
                $4::bigint IS NULL
                OR EXISTS (
@@ -169,6 +205,9 @@ export function registerMessageRoutes(app, io) {
         });
       }
 
+      await finalizeSendLimits(db, userId, gif !== null);
+      await db.query("COMMIT");
+      transactionOpen = false;
       io.to(`room:${roomId}`).emit("messages:changed");
 
       return res.status(201).json(result.rows[0]);
@@ -178,6 +217,15 @@ export function registerMessageRoutes(app, io) {
       return res.status(500).json({
         error: "Could not save message.",
       });
+    } finally {
+      if (db && transactionOpen) {
+        try {
+          await db.query("ROLLBACK");
+        } catch {
+          console.error("Could not roll back message send.");
+        }
+      }
+      db?.release();
     }
   });
 
@@ -581,8 +629,65 @@ export function registerMessageRoutes(app, io) {
 
       const destinationIds = [...new Set(submittedRooms)];
 
+      let db;
+      let transactionOpen = false;
       try {
-        const result = await pool.query(
+        db = await pool.connect();
+        await db.query("BEGIN");
+        transactionOpen = true;
+        if (!(await lockSendingUsers(db, userId, messageId))) {
+          return res
+            .status(403)
+            .json({ error: "An active account and nickname are required." });
+        }
+        const sourceResult = await db.query(
+          `SELECT original.content, source_room.type, attachment.gif_slug
+           FROM messages AS original
+           JOIN memberships AS author ON author.membership_id = original.membership_id
+           JOIN users AS source_author ON source_author.user_id = author.user_id
+           JOIN rooms AS source_room ON source_room.room_id = author.room_id
+           JOIN memberships AS viewer ON viewer.room_id = source_room.room_id
+           LEFT JOIN message_attachments AS attachment ON attachment.message_id = original.message_id
+           WHERE original.message_id = $3 AND source_room.room_id = $2
+             AND viewer.user_id = $1 AND viewer.membership_active = TRUE
+             AND original.deleted_at IS NULL AND source_author.deleted_at IS NULL
+             AND (original.content IS NOT NULL OR attachment.message_id IS NOT NULL)
+           FOR SHARE OF original`,
+          [userId, roomId, messageId],
+        );
+        const source = sourceResult.rows[0];
+        if (!source) {
+          return res
+            .status(403)
+            .json({
+              error: "The source message is unavailable for forwarding.",
+            });
+        }
+        const allowed = await db.query(
+          `SELECT destination.room_id
+           FROM memberships AS member
+           JOIN rooms AS destination ON destination.room_id = member.room_id
+           WHERE member.user_id = $1 AND member.membership_active = TRUE
+             AND destination.room_id = ANY($2::bigint[])
+             AND (destination.type = 'dm' OR (destination.type = 'general' AND $3 = 'general'))`,
+          [userId, destinationIds, source.type],
+        );
+        if (allowed.rows.length !== destinationIds.length) {
+          return res
+            .status(403)
+            .json({ error: "A destination is not allowed." });
+        }
+        const denial = await checkSendLimits(db, userId, {
+          content: source.content,
+          gifKey: source.gif_slug ?? null,
+          count: destinationIds.length,
+        });
+        if (denial) {
+          await db.query("COMMIT");
+          transactionOpen = false;
+          return sendLimitResponse(res, denial);
+        }
+        const result = await db.query(
           `WITH
               source AS (
                   SELECT
@@ -604,6 +709,7 @@ export function registerMessageRoutes(app, io) {
                       AND viewer.user_id = $1
                       AND viewer.membership_active = TRUE
                       AND forwarding_user.username IS NOT NULL
+                      AND forwarding_user.deleted_at IS NULL
                       AND original.deleted_at IS NULL
                       AND source_author.deleted_at IS NULL
                       AND (
@@ -695,6 +801,9 @@ export function registerMessageRoutes(app, io) {
           });
         }
 
+        await finalizeSendLimits(db, userId, source.gif_slug != null);
+        await db.query("COMMIT");
+        transactionOpen = false;
         for (const destinationId of destinationIds) {
           io.to(`room:${destinationId}`).emit("messages:changed");
         }
@@ -708,6 +817,15 @@ export function registerMessageRoutes(app, io) {
         return res.status(500).json({
           error: "Could not forward the message.",
         });
+      } finally {
+        if (db && transactionOpen) {
+          try {
+            await db.query("ROLLBACK");
+          } catch {
+            console.error("Could not roll back forwarding.");
+          }
+        }
+        db?.release();
       }
     },
   );

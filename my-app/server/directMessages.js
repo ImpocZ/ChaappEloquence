@@ -1,5 +1,10 @@
 import { pool } from "./db.js";
 import express from "express";
+import {
+  checkSendLimits,
+  finalizeSendLimits,
+  sendLimitResponse,
+} from "./sendLimits.js";
 
 export function registerDirectMessageRoutes(app, io) {
   app.get("/api/dms/user", async (req, res) => {
@@ -239,6 +244,15 @@ export function registerDirectMessageRoutes(app, io) {
         });
       }
 
+      const denial = await checkSendLimits(db, userId, {
+        content: introMessage,
+      });
+      if (denial) {
+        await db.query("COMMIT");
+        transactionOpen = false;
+        return sendLimitResponse(res, denial);
+      }
+
       const roomResult = await db.query(
         `INSERT INTO rooms (type)
          VALUES ('dm')
@@ -269,6 +283,7 @@ export function registerDirectMessageRoutes(app, io) {
         [roomId, userId, recipientId, introMessage],
       );
 
+      await finalizeSendLimits(db, userId);
       await db.query("COMMIT");
       transactionOpen = false;
 
