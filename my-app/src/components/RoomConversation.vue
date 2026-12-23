@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, onUnmounted, ref } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { io } from "socket.io-client";
 import GifPicker from "./GifPicker.vue";
 import ChatIcon from "./ChatIcon.vue";
@@ -43,6 +43,42 @@ function formatTime(value) {
 function formatDate(value) {
   return new Date(value).toLocaleString();
 }
+
+function resizeDraft() {
+  const input = draftInput.value;
+  if (!input) return;
+
+  // Reset first so deleting text also shrinks the field.
+  input.style.height = "auto";
+
+  const maximumHeight = Math.max(
+    48,
+    Math.min(192, window.innerHeight * 0.25),
+  );
+
+  input.style.height = `${Math.min(input.scrollHeight, maximumHeight)}px`;
+  input.style.overflowY =
+    input.scrollHeight > maximumHeight ? "auto" : "hidden";
+}
+
+function handleDraftKeydown(event) {
+  if (
+    event.key !== "Enter" ||
+    event.shiftKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    event.isComposing ||
+    event.keyCode === 229
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+  sendMessage();
+}
+
+watch(draft, resizeDraft, { flush: "post" });
 
 function isAtBottom() {
   const list = messageList.value;
@@ -354,28 +390,23 @@ onMounted(() => {
   socket.on("room:ready", loadMessages);
   socket.on("messages:changed", loadMessages);
 
+  window.addEventListener("resize", resizeDraft);
+
   socket.on("connect_error", (err) => {
     console.error("Chat socket could not connect:", err.message);
   });
 });
 
 onUnmounted(() => {
+  window.removeEventListener("resize", resizeDraft);
   socket?.disconnect();
 });
 </script>
 
 <template>
-  <section
-    class="flex h-full min-h-0 min-w-0 flex-col"
-    @keydown.esc="openMenuId = null"
-  >
-    <header
-      class="hidden min-h-20 shrink-0 items-center gap-2 border-b border-[var(--line)] px-5 py-4 lg:flex"
-    >
-      <ChatIcon
-        :name="props.roomType === 'general' ? 'hash' : 'chat'"
-        class="!h-6 !w-6 shrink-0"
-      />
+  <section class="flex h-full min-h-0 min-w-0 flex-col" @keydown.esc="openMenuId = null">
+    <header class="hidden min-h-20 shrink-0 items-center gap-2 border-b border-[var(--line)] px-5 py-4 lg:flex">
+      <ChatIcon :name="props.roomType === 'general' ? 'hash' : 'chat'" class="!h-6 !w-6 shrink-0" />
       <div class="min-w-0">
         <h1 class="break-words text-lg font-semibold">{{ props.title }}</h1>
         <p class="mt-1 text-xs text-[var(--muted)]">
@@ -387,24 +418,12 @@ onUnmounted(() => {
         </p>
       </div>
     </header>
-    <div
-      v-if="contextMessageId"
-      class="flex shrink-0 justify-center border-b border-[var(--line)] p-2"
-    >
-      <button
-        type="button"
-        class="chat-button text-[var(--accent)]"
-        :disabled="jumping"
-        @click="returnToLatest"
-      >
+    <div v-if="contextMessageId" class="flex shrink-0 justify-center border-b border-[var(--line)] p-2">
+      <button type="button" class="chat-button text-[var(--accent)]" :disabled="jumping" @click="returnToLatest">
         Back to latest messages
       </button>
     </div>
-    <p
-      v-if="deleteError || jumpError"
-      role="alert"
-      class="shrink-0 px-4 py-2 text-sm text-[var(--danger)]"
-    >
+    <p v-if="deleteError || jumpError" role="alert" class="shrink-0 px-4 py-2 text-sm text-[var(--danger)]">
       {{ deleteError || jumpError }}
     </p>
     <p v-if="loading" role="status" class="p-5 text-sm text-[var(--muted)]">
@@ -417,141 +436,68 @@ onUnmounted(() => {
       No messages yet. Start the conversation.
     </p>
 
-    <ul
-      v-show="!loading && !error"
-      ref="messageList"
-      aria-label="Messages"
-      class="chat-scroll min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 sm:p-4"
-    >
-      <li
-        v-for="message in messages"
-        :key="message.message_id"
-        :id="messageElementId(message.message_id)"
-        tabindex="-1"
-        class="group rounded-md border border-[var(--line)] bg-[var(--panel)] p-3 sm:p-4"
-      >
+    <ul v-show="!loading && !error" ref="messageList" aria-label="Messages"
+      class="chat-scroll min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 sm:p-4">
+      <li v-for="message in messages" :key="message.message_id" :id="messageElementId(message.message_id)" tabindex="-1"
+        class="group rounded-md border border-[var(--line)] bg-[var(--panel)] p-3 sm:p-4">
         <header class="flex items-start gap-3">
-          <button
-            v-if="canContact(message)"
-            type="button"
-            class="shrink-0 rounded-full"
-            :aria-label="`${dmActionLabel(message)} with ${message.username}`"
-            @click="requestDm(message)"
-          >
-            <img
-              v-if="message.avatar"
-              :src="message.avatar"
-              alt=""
-              referrerpolicy="no-referrer"
-              class="h-9 w-9 rounded-full object-cover"
-            /><span
-              v-else
-              class="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-400/30 font-semibold text-[var(--accent)]"
-              >{{ message.username?.charAt(0).toUpperCase() || "?" }}</span
-            >
+          <button v-if="canContact(message)" type="button" class="shrink-0 rounded-full"
+            :aria-label="`${dmActionLabel(message)} with ${message.username}`" @click="requestDm(message)">
+            <img v-if="message.avatar" :src="message.avatar" alt="" referrerpolicy="no-referrer"
+              class="h-9 w-9 rounded-full object-cover" /><span v-else
+              class="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-400/30 font-semibold text-[var(--accent)]">{{
+                message.username?.charAt(0).toUpperCase() || "?" }}</span>
           </button>
-          <span v-else class="shrink-0"
-            ><img
-              v-if="message.avatar"
-              :src="message.avatar"
-              alt=""
-              referrerpolicy="no-referrer"
-              class="h-9 w-9 rounded-full object-cover"
-            /><span
-              v-else
-              class="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-400/20 font-semibold text-[var(--muted)]"
-              >{{ message.username?.charAt(0).toUpperCase() || "?" }}</span
-            ></span
-          >
+          <span v-else class="shrink-0"><img v-if="message.avatar" :src="message.avatar" alt=""
+              referrerpolicy="no-referrer" class="h-9 w-9 rounded-full object-cover" /><span v-else
+              class="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-400/20 font-semibold text-[var(--muted)]">{{
+                message.username?.charAt(0).toUpperCase() || "?" }}</span></span>
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <button
-                v-if="canContact(message)"
-                type="button"
+              <button v-if="canContact(message)" type="button"
                 class="min-w-0 break-words text-left text-sm font-semibold hover:text-[var(--accent)] hover:underline"
-                :aria-label="`${dmActionLabel(message)} with ${message.username}`"
-                @click="requestDm(message)"
-              >
-                {{ message.username }}</button><strong
-                v-else
-                class="min-w-0 break-words text-sm"
-                >{{ message.username }}</strong
-              >
-              <time
-                :datetime="message.created_at"
-                :title="formatDate(message.created_at)"
-                class="text-[11px] text-[var(--muted)]"
-                >{{ formatTime(message.created_at) }}</time
-              >
+                :aria-label="`${dmActionLabel(message)} with ${message.username}`" @click="requestDm(message)">
+                {{ message.username }}</button><strong v-else class="min-w-0 break-words text-sm">{{ message.username
+                }}</strong>
+              <time :datetime="message.created_at" :title="formatDate(message.created_at)"
+                class="text-[11px] text-[var(--muted)]">{{ formatTime(message.created_at) }}</time>
             </div>
           </div>
-          <div v-if="canUseMessage(message)" class="flex shrink-0 items-center">
-            <button
-              type="button"
+          <div v-if="canUseMessage(message)" class="flex shrink-0 items-end">
+            <button type="button"
               class="icon-button hidden !h-8 !w-8 opacity-0 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 xl:inline-flex"
-              aria-label="Reply"
-              :disabled="sending"
-              @click="selectReply(message)"
-            >
+              aria-label="Reply" :disabled="sending" @click="selectReply(message)">
               <ChatIcon name="reply" class="!h-4 !w-4" />
             </button>
-            <button
-              type="button"
+            <button type="button"
               class="icon-button hidden !h-8 !w-8 opacity-0 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 xl:inline-flex"
-              aria-label="Forward"
-              :disabled="sending"
-              @click="requestForward(message)"
-            >
+              aria-label="Forward" :disabled="sending" @click="requestForward(message)">
               <ChatIcon name="forward" class="!h-4 !w-4" />
             </button>
-            <button
-              type="button"
-              class="icon-button !h-8 !w-8"
-              aria-label="Message options"
-              :aria-expanded="openMenuId === message.message_id"
-              @click="toggleMenu(message.message_id)"
-            >
+            <button type="button" class="icon-button !h-8 !w-8" aria-label="Message options"
+              :aria-expanded="openMenuId === message.message_id" @click="toggleMenu(message.message_id)">
               <ChatIcon name="more" class="!h-4 !w-4" />
             </button>
           </div>
         </header>
-        <div
-          v-if="openMenuId === message.message_id && canUseMessage(message)"
-          class="my-3 flex flex-wrap gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] p-1"
-        >
-          <button
-            type="button"
-            class="chat-button border-transparent"
-            :disabled="sending"
-            @click="selectReply(message)"
-          >
+        <div v-if="openMenuId === message.message_id && canUseMessage(message)"
+          class="my-3 flex flex-wrap gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] p-1">
+          <button type="button" class="chat-button border-transparent" :disabled="sending"
+            @click="selectReply(message)">
             <ChatIcon name="reply" class="!h-4 !w-4" />Reply
           </button>
-          <button
-            type="button"
-            class="chat-button border-transparent"
-            :disabled="sending"
-            @click="requestForward(message)"
-          >
+          <button type="button" class="chat-button border-transparent" :disabled="sending"
+            @click="requestForward(message)">
             <ChatIcon name="forward" class="!h-4 !w-4" />Forward
           </button>
-          <button
-            v-if="canContact(message)"
-            type="button"
-            class="chat-button border-transparent"
-            @click="requestDm(message)"
-          >
+          <button v-if="canContact(message)" type="button" class="chat-button border-transparent"
+            @click="requestDm(message)">
             <ChatIcon name="chat" class="!h-4 !w-4" />{{
               dmActionLabel(message)
             }}
           </button>
-          <button
-            v-if="message.is_own"
-            type="button"
-            class="chat-button border-transparent text-[var(--danger)]"
-            :disabled="deleting"
-            @click="deleteMessage(message)"
-          >
+          <button v-if="message.is_own" type="button" class="chat-button border-transparent text-[var(--danger)]"
+            :disabled="deleting" @click="deleteMessage(message)">
             <ChatIcon name="trash" class="!h-4 !w-4" />Delete
           </button>
         </div>
@@ -560,182 +506,90 @@ onUnmounted(() => {
             Original message deleted
           </p>
           <template v-else>
-            <blockquote
-              v-if="message.reply"
-              class="mb-3 rounded border-l-[3px] border-[var(--accent)] bg-indigo-400/10 px-3 py-2"
-            >
-              <span
-                v-if="message.reply.deleted_at"
-                class="text-xs italic text-[var(--muted)]"
-                >Original message deleted</span
-              >
-              <button
-                v-else
-                type="button"
-                class="block w-full text-left"
-                :disabled="jumping"
+            <blockquote v-if="message.reply"
+              class="mb-3 rounded border-l-[3px] border-[var(--accent)] bg-indigo-400/10 px-3 py-2">
+              <span v-if="message.reply.deleted_at" class="text-xs italic text-[var(--muted)]">Original message
+                deleted</span>
+              <button v-else type="button" class="block w-full text-left" :disabled="jumping"
                 :aria-label="`Jump to original message by ${message.reply.username}`"
-                @click="jumpToMessage(message.reply.message_id)"
-              >
-                <strong
-                  class="block break-words text-xs text-[var(--accent)]"
-                  >{{ message.reply.username }}</strong
-                ><span
-                  v-if="message.reply.content"
-                  class="block break-words text-xs"
-                  >{{ message.reply.content }}</span
-                ><img
-                  v-if="message.reply.attachment"
-                  :src="message.reply.attachment.url"
-                  alt="GIF in original message"
-                  width="80"
-                  height="60"
-                  class="mt-1 h-[60px] w-20 rounded object-contain"
-                />
+                @click="jumpToMessage(message.reply.message_id)">
+                <strong class="block break-words text-xs text-[var(--accent)]">{{ message.reply.username
+                  }}</strong><span v-if="message.reply.content" class="block break-words text-xs">{{
+                    message.reply.content }}</span><img v-if="message.reply.attachment"
+                  :src="message.reply.attachment.url" alt="GIF in original message" width="80" height="60"
+                  class="mt-1 h-[60px] w-20 rounded object-contain" />
               </button>
             </blockquote>
-            <p
-              v-if="message.is_forwarded"
-              class="mb-2 flex items-center gap-2 text-xs italic text-[var(--muted)]"
-            >
+            <p v-if="message.is_forwarded" class="mb-2 flex items-center gap-2 text-xs italic text-[var(--muted)]">
               <ChatIcon name="forward" class="!h-3.5 !w-3.5" />Sent forward
             </p>
-            <p
-              v-if="message.content"
-              class="whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
-            >
+            <p v-if="message.content" class="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
               {{ message.content }}
             </p>
-            <img
-              v-if="message.attachment"
-              :src="message.attachment.url"
-              alt="GIF attachment"
-              width="256"
-              height="192"
-              class="mt-2 h-48 w-64 max-w-full rounded-md object-contain"
-            />
+            <img v-if="message.attachment" :src="message.attachment.url" alt="GIF attachment" width="256" height="192"
+              class="mt-2 h-48 w-64 max-w-full rounded-md object-contain" />
           </template>
         </div>
       </li>
     </ul>
 
-    <form
-      v-if="!loading && !error"
+    <form v-if="!loading && !error"
       class="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4"
-      @submit.prevent="sendMessage"
-    >
-      <div
-        v-if="replyingTo"
-        class="mb-3 flex items-start gap-3 rounded-md border-l-[3px] border-[var(--accent)] bg-[var(--panel)] p-3"
-      >
+      @submit.prevent="sendMessage">
+      <div v-if="replyingTo"
+        class="mb-3 flex items-start gap-3 rounded-md border-l-[3px] border-[var(--accent)] bg-[var(--panel)] p-3">
         <div class="min-w-0 flex-1">
-          <strong class="block break-words text-xs text-[var(--accent)]"
-            >Replying to {{ replyingTo.username }}</strong
-          >
-          <p
-            v-if="replyingTo.content"
-            class="mt-1 truncate text-xs text-[var(--muted)]"
-          >
+          <strong class="block break-words text-xs text-[var(--accent)]">Replying to {{ replyingTo.username }}</strong>
+          <p v-if="replyingTo.content" class="mt-1 truncate text-xs text-[var(--muted)]">
             {{ replyingTo.content.slice(0, 150) }}
           </p>
-          <img
-            v-if="replyingTo.attachment"
-            :src="replyingTo.attachment.url"
-            alt="GIF you are replying to"
-            width="80"
-            height="60"
-            class="mt-1 h-[60px] w-20 rounded object-contain"
-          />
+          <img v-if="replyingTo.attachment" :src="replyingTo.attachment.url" alt="GIF you are replying to" width="80"
+            height="60" class="mt-1 h-[60px] w-20 rounded object-contain" />
         </div>
-        <button
-          type="button"
-          class="icon-button !h-8 !w-8"
-          aria-label="Cancel reply"
-          :disabled="sending"
-          @click="replyingTo = null"
-        >
+        <button type="button" class="icon-button !h-8 !w-8" aria-label="Cancel reply" :disabled="sending"
+          @click="replyingTo = null">
           <ChatIcon name="close" />
         </button>
       </div>
-      <div
-        v-if="selectedGif"
-        class="mb-3 flex items-start gap-2 rounded-md border border-[var(--line)] bg-[var(--panel)] p-2"
-      >
-        <img
-          :src="selectedGif.url"
-          :alt="selectedGif.title || 'Selected GIF'"
-          :width="selectedGif.width"
+      <div v-if="selectedGif"
+        class="mb-3 flex items-start gap-2 rounded-md border border-[var(--line)] bg-[var(--panel)] p-2">
+        <img :src="selectedGif.url" :alt="selectedGif.title || 'Selected GIF'" :width="selectedGif.width"
           :height="selectedGif.height"
-          class="max-h-28 min-w-0 max-w-[calc(100%_-_3rem)] rounded object-contain"
-        /><button
-          type="button"
-          class="icon-button ml-auto"
-          aria-label="Remove GIF"
-          :disabled="sending"
-          @click="selectedGif = null"
-        >
+          class="max-h-28 min-w-0 max-w-[calc(100%_-_3rem)] rounded object-contain" /><button type="button"
+          class="icon-button ml-auto" aria-label="Remove GIF" :disabled="sending" @click="selectedGif = null">
           <ChatIcon name="close" />
         </button>
       </div>
       <div
-        class="flex min-w-0 items-center gap-2 rounded-md border border-[var(--line)] bg-[var(--panel)] px-3 py-1.5 focus-within:border-[var(--accent)]"
-      >
+        class="flex min-w-0 items-center gap-2 rounded-md border border-[var(--line)] bg-[var(--panel)] px-3 py-1.5 focus-within:border-[var(--accent)]">
         <label for="message-draft" class="sr-only">Message</label>
-        <input
-          id="message-draft"
-          ref="draftInput"
-          v-model="draft"
-          :disabled="sending"
-          :placeholder="`Message ${props.roomType === 'general' ? '#' : ''}${props.title}`"
-          autocomplete="off"
-          class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-base outline-none placeholder:text-[var(--muted)] sm:text-sm"
-        />
-        <button
-          type="button"
-          class="chat-button !min-h-9 shrink-0 !px-2 !py-1 text-xs font-bold"
-          :disabled="sending"
-          aria-label="Choose a GIF"
-          aria-haspopup="dialog"
-          @click="openGifPicker"
-        >
+        <textarea id="message-draft" ref="draftInput" v-model="draft" rows="1" :disabled="sending"
+          :placeholder="`Message ${props.roomType === 'general' ? '#' : ''}${props.title}`" autocomplete="off"
+          class="min-w-0 flex-1 resize-none overflow-y-hidden whitespace-pre-wrap break-words border-0 bg-transparent px-0 py-2 text-base leading-6 outline-none placeholder:text-[var(--muted)] sm:text-sm"
+          @keydown="handleDraftKeydown"></textarea>
+        <button type="button" class="chat-button !min-h-9 shrink-0 !px-2 !py-1 text-xs font-bold" :disabled="sending"
+          aria-label="Choose a GIF" aria-haspopup="dialog" @click="openGifPicker">
           GIF
         </button>
-        <button
-          type="submit"
+        <button type="submit"
           class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-indigo-500 text-white hover:bg-indigo-400 disabled:opacity-40"
           :disabled="sending || (!draft.trim() && !selectedGif)"
-          :aria-label="sending ? 'Sending message' : 'Send message'"
-        >
+          :aria-label="sending ? 'Sending message' : 'Send message'">
           <ChatIcon name="send" />
         </button>
       </div>
-      <p
-        v-if="sendError"
-        role="alert"
-        class="mt-2 text-sm text-[var(--danger)]"
-      >
+      <p v-if="sendError" role="alert" class="mt-2 text-sm text-[var(--danger)]">
         {{ sendError }}
       </p>
-      <p
-        class="mt-1.5 hidden text-right text-[10px] text-[var(--muted)] sm:block"
-      >
+      <p class="mt-1.5 hidden text-right text-[10px] text-[var(--muted)] sm:block">
         Enter to send
       </p>
     </form>
-    <dialog
-      ref="gifDialog"
-      class="chat-dialog !max-w-lg"
-      aria-labelledby="gif-picker-title"
-      @close="gifPickerOpen = false"
-    >
+    <dialog ref="gifDialog" class="chat-dialog !max-w-lg" aria-labelledby="gif-picker-title"
+      @close="gifPickerOpen = false">
       <header class="mb-4 flex items-center justify-between gap-3">
         <h2 id="gif-picker-title" class="font-semibold">Choose a GIF</h2>
-        <button
-          type="button"
-          class="icon-button"
-          aria-label="Close GIF picker"
-          @click="gifDialog.close()"
-        >
+        <button type="button" class="icon-button" aria-label="Close GIF picker" @click="gifDialog.close()">
           <ChatIcon name="close" />
         </button>
       </header>

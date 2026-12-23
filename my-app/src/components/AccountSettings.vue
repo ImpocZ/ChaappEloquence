@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, nextTick } from "vue";
+import { useTheme } from "../composables/useTheme";
 
 const props = defineProps({
   user: {
@@ -22,6 +23,7 @@ const deletionInput = ref(null);
 const deleteButton = ref(null);
 const deletingAccount = ref(false);
 const deletionError = ref("");
+const { theme, setTheme } = useTheme();
 
 const busy = computed(
   () => savingUsername.value || deletingAccount.value,
@@ -266,6 +268,24 @@ defineExpose({ open });
           <p v-if="usernameNotice" role="status" class="text-center text-sm text-emerald-400">
             {{ usernameNotice }}
           </p>
+        </section>
+
+        <section aria-labelledby="account-appearance-title"
+          class="mb-6 rounded-md border border-[var(--line)] bg-[var(--panel)] p-4 text-[var(--ink)] lg:hidden">
+          <h3 id="account-appearance-title" class="mb-3 text-sm font-semibold">
+            Appearance
+          </h3>
+
+          <label for="account-theme" class="mb-2 block text-xs text-[var(--muted)]">
+            Colour theme
+          </label>
+
+          <select id="account-theme" :value="theme" class="chat-field text-base"
+            @change="setTheme($event.target.value)">
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+            <option value="system">System</option>
+          </select>
         </section>
 
         <footer class="mt-auto grid gap-6 border-t border-zinc-700 pt-5 sm:block">
