@@ -25,18 +25,13 @@ const deletingAccount = ref(false);
 const deletionError = ref("");
 const { theme, setTheme } = useTheme();
 
-const busy = computed(
-  () => savingUsername.value || deletingAccount.value,
-);
+const busy = computed(() => savingUsername.value || deletingAccount.value);
 
-const expectedConfirmation = computed(
-  () => `DELETE ${props.user.username}`,
-);
+const expectedConfirmation = computed(() => `DELETE ${props.user.username}`);
 
 const canDelete = computed(
   () =>
-    !busy.value &&
-    deletionConfirmation.value === expectedConfirmation.value,
+    !busy.value && deletionConfirmation.value === expectedConfirmation.value,
 );
 
 async function startDeletion() {
@@ -192,30 +187,48 @@ defineExpose({ open });
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="account-settings-title"
-    class="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-md border border-zinc-700 bg-[#18181b] p-0 text-zinc-100 shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
-    @cancel="busy && $event.preventDefault()">
+  <dialog
+    ref="dialog"
+    aria-labelledby="account-settings-title"
+    class="keyboard-dialog m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-md border border-zinc-700 bg-[#18181b] p-0 text-zinc-100 shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+    @cancel="busy && $event.preventDefault()"
+  >
     <div class="flex min-h-80 flex-col p-5 sm:p-6">
       <header class="flex items-center justify-between gap-4">
         <h2 id="account-settings-title" class="text-lg font-semibold">
           {{ confirmingDeletion ? "Delete account" : "Account settings" }}
         </h2>
 
-        <button type="button" autofocus aria-label="Close account settings" :disabled="busy"
+        <button
+          type="button"
+          autofocus
+          aria-label="Close account settings"
+          :disabled="busy"
           class="rounded px-3 py-1 text-zinc-400 hover:bg-zinc-700 hover:text-white disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
-          @click="close">
+          @click="close"
+        >
           ✕
         </button>
       </header>
 
       <template v-if="!confirmingDeletion">
         <section aria-label="Your profile" class="my-8 space-y-5">
-          <div class="grid min-w-0 grid-cols-[3.5rem_minmax(0,1fr)_3.5rem] items-center gap-4 py-4">
-            <img v-if="props.user.avatar" :src="props.user.avatar" alt="" referrerpolicy="no-referrer"
-              class="h-14 w-14 shrink-0 rounded-full object-cover">
+          <div
+            class="grid min-w-0 grid-cols-[3.5rem_minmax(0,1fr)_3.5rem] items-center gap-4 py-4"
+          >
+            <img
+              v-if="props.user.avatar"
+              :src="props.user.avatar"
+              alt=""
+              referrerpolicy="no-referrer"
+              class="h-14 w-14 shrink-0 rounded-full object-cover"
+            />
 
-            <span v-else aria-hidden="true"
-              class="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-zinc-700 text-xl font-semibold">
+            <span
+              v-else
+              aria-hidden="true"
+              class="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-zinc-700 text-xl font-semibold"
+            >
               {{ props.user.username?.charAt(0).toUpperCase() || "?" }}
             </span>
 
@@ -230,77 +243,130 @@ defineExpose({ open });
           </div>
 
           <div v-if="!editingUsername" class="flex justify-center">
-            <button type="button" class="rounded border border-zinc-600 px-4 py-2 text-sm hover:bg-zinc-700"
-              @click="startUsernameChange">
+            <button
+              type="button"
+              class="rounded border border-zinc-600 px-4 py-2 text-sm hover:bg-zinc-700"
+              @click="startUsernameChange"
+            >
               Change username
             </button>
           </div>
 
-          <form v-else class="mx-auto w-full max-w-sm space-y-3" :aria-busy="savingUsername"
-            @submit.prevent="saveUsername">
+          <form
+            v-else
+            class="mx-auto w-full max-w-sm space-y-3"
+            :aria-busy="savingUsername"
+            @submit.prevent="saveUsername"
+          >
             <label for="account-username" class="block text-sm text-zinc-400">
               New username
             </label>
 
-            <input id="account-username" ref="usernameInput" v-model="usernameDraft" type="text" required maxlength="30"
-              autocomplete="off" :disabled="savingUsername" :aria-invalid="Boolean(usernameError)"
+            <input
+              id="account-username"
+              ref="usernameInput"
+              v-model="usernameDraft"
+              type="text"
+              required
+              maxlength="30"
+              autocomplete="off"
+              :disabled="savingUsername"
+              :aria-invalid="Boolean(usernameError)"
               aria-describedby="account-username-error"
-              class="w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 text-zinc-100 focus:border-sky-400 focus:outline-none disabled:opacity-50">
+              class="w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 text-zinc-100 focus:border-sky-400 focus:outline-none disabled:opacity-50"
+            />
 
             <div class="flex justify-center gap-2">
-              <button type="submit" :disabled="savingUsername || !usernameDraft.trim()"
-                class="rounded bg-sky-700 px-4 py-2 text-sm hover:bg-sky-600 disabled:opacity-50">
+              <button
+                type="submit"
+                :disabled="savingUsername || !usernameDraft.trim()"
+                class="rounded bg-sky-700 px-4 py-2 text-sm hover:bg-sky-600 disabled:opacity-50"
+              >
                 {{ savingUsername ? "Saving…" : "Save" }}
               </button>
 
-              <button type="button" :disabled="savingUsername"
+              <button
+                type="button"
+                :disabled="savingUsername"
                 class="rounded px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-700 disabled:opacity-50"
-                @click="cancelUsernameChange">
+                @click="cancelUsernameChange"
+              >
                 Cancel
               </button>
             </div>
           </form>
 
-          <p id="account-username-error" v-show="usernameError" role="alert" class="text-center text-sm text-red-400">
+          <p
+            id="account-username-error"
+            v-show="usernameError"
+            role="alert"
+            class="text-center text-sm text-red-400"
+          >
             {{ usernameError }}
           </p>
 
-          <p v-if="usernameNotice" role="status" class="text-center text-sm text-emerald-400">
+          <p
+            v-if="usernameNotice"
+            role="status"
+            class="text-center text-sm text-emerald-400"
+          >
             {{ usernameNotice }}
           </p>
         </section>
 
-        <section aria-labelledby="account-appearance-title"
-          class="mb-6 rounded-md border border-[var(--line)] bg-[var(--panel)] p-4 text-[var(--ink)] lg:hidden">
+        <section
+          aria-labelledby="account-appearance-title"
+          class="mb-6 rounded-md border border-[var(--line)] bg-[var(--panel)] p-4 text-[var(--ink)] lg:hidden"
+        >
           <h3 id="account-appearance-title" class="mb-3 text-sm font-semibold">
             Appearance
           </h3>
 
-          <label for="account-theme" class="mb-2 block text-xs text-[var(--muted)]">
+          <label
+            for="account-theme"
+            class="mb-2 block text-xs text-[var(--muted)]"
+          >
             Colour theme
           </label>
 
-          <select id="account-theme" :value="theme" class="chat-field text-base"
-            @change="setTheme($event.target.value)">
+          <select
+            id="account-theme"
+            :value="theme"
+            class="chat-field text-base"
+            @change="setTheme($event.target.value)"
+          >
             <option value="dark">Dark</option>
             <option value="light">Light</option>
             <option value="system">System</option>
           </select>
         </section>
 
-        <footer class="mt-auto grid gap-6 border-t border-zinc-700 pt-5 sm:block">
+        <footer
+          class="mt-auto grid gap-6 border-t border-zinc-700 pt-5 sm:block"
+        >
           <section aria-labelledby="connected-accounts-title" class="min-w-0">
-            <h3 id="connected-accounts-title" class="mb-3 text-sm font-medium text-zinc-400 sm:text-center">
+            <h3
+              id="connected-accounts-title"
+              class="mb-3 text-sm font-medium text-zinc-400 sm:text-center"
+            >
               Connected accounts
             </h3>
 
             <ul class="flex flex-col gap-3">
-              <li v-for="provider in providers" :key="provider.id"
-                class="grid grid-cols-[2.5rem_minmax(0,1fr)_7rem] items-center gap-3 sm:grid-cols-3">
+              <li
+                v-for="provider in providers"
+                :key="provider.id"
+                class="grid grid-cols-[2.5rem_minmax(0,1fr)_7rem] items-center gap-3 sm:grid-cols-3"
+              >
                 <div
-                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-800 sm:justify-self-start">
-                  <img v-if="provider.logo" :src="provider.logo" :alt="`${provider.name} logo`"
-                    class="h-8 w-8 rounded bg-white object-contain p-1">
+                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-800 sm:justify-self-start"
+                >
+                  <img
+                    v-if="provider.logo"
+                    :src="provider.logo"
+                    :alt="`${provider.name} logo`"
+                    class="h-8 w-8 rounded bg-white object-contain p-1"
+                  />
 
                   <span v-else aria-hidden="true" class="text-xs text-zinc-400">
                     Logo
@@ -310,18 +376,29 @@ defineExpose({ open });
                 <div class="min-w-0 text-center">
                   <p class="text-sm font-medium">{{ provider.name }}</p>
 
-                  <p class="text-xs" :class="isLinked(provider.id)
-                    ? 'text-emerald-400'
-                    : 'text-zinc-400'
-                    ">
+                  <p
+                    class="text-xs"
+                    :class="
+                      isLinked(provider.id)
+                        ? 'text-emerald-400'
+                        : 'text-zinc-400'
+                    "
+                  >
                     {{ isLinked(provider.id) ? "Linked" : "Not linked" }}
                   </p>
                 </div>
 
-                <form v-if="!isLinked(provider.id)" :action="`/auth/${provider.id}/link`" method="post"
-                  class="col-start-3 row-start-1 justify-self-end">
-                  <button type="submit" :disabled="busy"
-                    class="rounded border border-zinc-600 px-3 py-2 text-sm hover:bg-zinc-700 disabled:opacity-50">
+                <form
+                  v-if="!isLinked(provider.id)"
+                  :action="`/auth/${provider.id}/link`"
+                  method="post"
+                  class="col-start-3 row-start-1 justify-self-end"
+                >
+                  <button
+                    type="submit"
+                    :disabled="busy"
+                    class="rounded border border-zinc-600 px-3 py-2 text-sm hover:bg-zinc-700 disabled:opacity-50"
+                  >
                     Link {{ provider.name }}
                   </button>
                 </form>
@@ -329,21 +406,32 @@ defineExpose({ open });
             </ul>
           </section>
 
-          <div class="contents sm:mt-6 sm:flex sm:justify-end sm:border-t sm:border-zinc-700 sm:pt-5">
-            <button ref="deleteButton" type="button" :disabled="busy"
+          <div
+            class="contents sm:mt-6 sm:flex sm:justify-end sm:border-t sm:border-zinc-700 sm:pt-5"
+          >
+            <button
+              ref="deleteButton"
+              type="button"
+              :disabled="busy"
               class="w-full rounded border border-red-800 px-4 py-2 text-sm text-red-400 hover:bg-red-950 disabled:opacity-50 sm:w-auto"
-              @click="startDeletion">
+              @click="startDeletion"
+            >
               Delete account
             </button>
           </div>
         </footer>
       </template>
 
-      <form v-else class="mt-6 space-y-5" :aria-busy="deletingAccount" @submit.prevent="deleteAccount">
+      <form
+        v-else
+        class="mt-6 space-y-5"
+        :aria-busy="deletingAccount"
+        @submit.prevent="deleteAccount"
+      >
         <p class="text-sm leading-relaxed text-zinc-300">
           This permanently removes your linked sign-in accounts and profile
-          details. Existing messages remain under an anonymous username.
-          This cannot be undone.
+          details. Existing messages remain under an anonymous username. This
+          cannot be undone.
         </p>
 
         <div>
@@ -354,25 +442,45 @@ defineExpose({ open });
             </strong>
           </label>
 
-          <input id="delete-account-confirmation" ref="deletionInput" v-model="deletionConfirmation" type="text"
-            required autocomplete="off" :spellcheck="false" :disabled="deletingAccount"
-            :aria-invalid="Boolean(deletionError)" aria-describedby="delete-account-error"
-            class="mt-3 w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 text-zinc-100 focus:border-red-400 focus:outline-none disabled:opacity-50">
+          <input
+            id="delete-account-confirmation"
+            ref="deletionInput"
+            v-model="deletionConfirmation"
+            type="text"
+            required
+            autocomplete="off"
+            :spellcheck="false"
+            :disabled="deletingAccount"
+            :aria-invalid="Boolean(deletionError)"
+            aria-describedby="delete-account-error"
+            class="mt-3 w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 text-zinc-100 focus:border-red-400 focus:outline-none disabled:opacity-50"
+          />
         </div>
 
-        <p id="delete-account-error" v-show="deletionError" role="alert" class="text-sm text-red-400">
+        <p
+          id="delete-account-error"
+          v-show="deletionError"
+          role="alert"
+          class="text-sm text-red-400"
+        >
           {{ deletionError }}
         </p>
 
         <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
-          <button type="button" :disabled="deletingAccount"
+          <button
+            type="button"
+            :disabled="deletingAccount"
             class="rounded border border-zinc-600 px-4 py-2 text-sm hover:bg-zinc-700 disabled:opacity-50"
-            @click="cancelDeletion">
+            @click="cancelDeletion"
+          >
             Cancel
           </button>
 
-          <button type="submit" :disabled="!canDelete"
-            class="rounded bg-red-800 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40">
+          <button
+            type="submit"
+            :disabled="!canDelete"
+            class="rounded bg-red-800 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
             {{ deletingAccount ? "Deleting…" : "Permanently delete account" }}
           </button>
         </div>

@@ -122,7 +122,7 @@ async function sendInvitation() {
         :aria-invalid="Boolean(error)"
         aria-describedby="dm-invitation-help dm-intro-count dm-invitation-error"
         placeholder="Say hello…"
-        class="chat-field min-h-32 w-full resize-y text-base leading-relaxed placeholder:text-[var(--muted)] disabled:opacity-50 sm:text-sm"
+        class="dm-intro-input chat-field min-h-32 w-full resize-y text-base leading-relaxed placeholder:text-[var(--muted)] disabled:opacity-50 sm:text-sm"
       ></textarea>
       <p
         id="dm-intro-count"
