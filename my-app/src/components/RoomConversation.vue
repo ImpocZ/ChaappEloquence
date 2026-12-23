@@ -3,6 +3,7 @@ import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { io } from "socket.io-client";
 import GifPicker from "./GifPicker.vue";
 import ChatIcon from "./ChatIcon.vue";
+import MessageActionsSheet from "./MessageActionsSheet.vue";
 
 const props = defineProps({
   roomId: { type: String, required: true },
@@ -34,6 +35,8 @@ const gifPickerOpen = ref(false);
 const selectedGif = ref(null);
 const deleteDialog = ref(null);
 const messageToDelete = ref(null);
+const messageActionsSheet = ref(null);
+const atLatest = ref(true);
 
 function formatTime(value) {
   return new Date(value).toLocaleTimeString([], {
@@ -92,6 +95,10 @@ function isAtBottom() {
   return distanceFromBottom <= 40;
 }
 
+function updateScrollState() {
+  atLatest.value = isAtBottom();
+}
+
 async function scrollToBottom() {
   await nextTick();
 
@@ -99,6 +106,7 @@ async function scrollToBottom() {
   if (!list) return;
 
   list.scrollTop = list.scrollHeight;
+  updateScrollState();
 }
 
 async function loadMessages() {
@@ -153,6 +161,8 @@ async function loadMessages() {
     error.value = "Could not load messages. Try refreshing.";
   } finally {
     loading.value = false;
+    await nextTick();
+    updateScrollState();
   }
 }
 
@@ -477,11 +487,6 @@ onUnmounted(() => {
         </p>
       </div>
     </header>
-    <div v-if="contextMessageId" class="flex shrink-0 justify-center border-b border-[var(--line)] p-2">
-      <button type="button" class="chat-button text-[var(--accent)]" :disabled="jumping" @click="returnToLatest">
-        Back to latest messages
-      </button>
-    </div>
     <p v-if="deleteError || jumpError" role="alert" class="shrink-0 px-4 py-2 text-sm text-[var(--danger)]">
       {{ deleteError || jumpError }}
     </p>
@@ -494,110 +499,126 @@ onUnmounted(() => {
     <p v-else-if="!messages.length" class="p-5 text-sm text-[var(--muted)]">
       No messages yet. Start the conversation.
     </p>
-
-    <ul v-show="!loading && !error" ref="messageList" aria-label="Messages"
-      class="chat-scroll min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 sm:p-4">
-      <li v-for="message in messages" :key="message.message_id" :id="messageElementId(message.message_id)" tabindex="-1"
-        class="group rounded-md border border-[var(--line)] bg-[var(--panel)] p-3 sm:p-4">
-        <header class="flex items-start gap-3">
-          <button v-if="canContact(message)" type="button" class="shrink-0 rounded-full"
-            :aria-label="`${dmActionLabel(message)} with ${message.username}`" @click="requestDm(message)">
-            <img v-if="message.avatar" :src="message.avatar" alt="" referrerpolicy="no-referrer"
-              class="h-9 w-9 rounded-full object-cover" /><span v-else
-              class="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-400/30 font-semibold text-[var(--accent)]">{{
-                message.username?.charAt(0).toUpperCase() || "?" }}</span>
-          </button>
-          <span v-else class="shrink-0"><img v-if="message.avatar" :src="message.avatar" alt=""
-              referrerpolicy="no-referrer" class="h-9 w-9 rounded-full object-cover" /><span v-else
-              class="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-400/20 font-semibold text-[var(--muted)]">{{
-                message.username?.charAt(0).toUpperCase() || "?" }}</span></span>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <button v-if="canContact(message)" type="button"
-                class="min-w-0 break-words text-left text-sm font-semibold hover:text-[var(--accent)] hover:underline"
-                :aria-label="`${dmActionLabel(message)} with ${message.username}`" @click="requestDm(message)">
-                {{ message.username }}</button><strong v-else class="min-w-0 break-words text-sm">{{ message.username
-                }}</strong>
-              <time :datetime="message.created_at" :title="formatDate(message.created_at)"
-                class="text-[11px] text-[var(--muted)]">{{ formatTime(message.created_at) }}</time>
+    <div class="relative flex min-h-0 flex-1 flex-col">
+      <ul v-show="!loading && !error" ref="messageList" aria-label="Messages" @scroll.passive="updateScrollState"
+        class="chat-scroll min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 sm:p-4">
+        <li v-for="message in messages" :key="message.message_id" :id="messageElementId(message.message_id)"
+          tabindex="-1" @pointerdown="messageActionsSheet?.startPress($event, message)"
+          @contextmenu="messageActionsSheet?.preventNativeMenu($event, message)"
+          class="group rounded-md border border-[var(--line)] bg-[var(--panel)] p-3 sm:p-4 message-long-press">
+          <header class="flex items-start gap-3">
+            <button v-if="canContact(message)" type="button" class="shrink-0 rounded-full"
+              :aria-label="`${dmActionLabel(message)} with ${message.username}`" @click="requestDm(message)">
+              <img v-if="message.avatar" :src="message.avatar" alt="" referrerpolicy="no-referrer"
+                class="h-9 w-9 rounded-full object-cover" /><span v-else
+                class="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-400/30 font-semibold text-[var(--accent)]">{{
+                  message.username?.charAt(0).toUpperCase() || "?" }}</span>
+            </button>
+            <span v-else class="shrink-0"><img v-if="message.avatar" :src="message.avatar" alt=""
+                referrerpolicy="no-referrer" class="h-9 w-9 rounded-full object-cover" /><span v-else
+                class="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-400/20 font-semibold text-[var(--muted)]">{{
+                  message.username?.charAt(0).toUpperCase() || "?" }}</span></span>
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <button v-if="canContact(message)" type="button"
+                  class="min-w-0 break-words text-left text-sm font-semibold hover:text-[var(--accent)] hover:underline"
+                  :aria-label="`${dmActionLabel(message)} with ${message.username}`" @click="requestDm(message)">
+                  {{ message.username }}</button><strong v-else class="min-w-0 break-words text-sm">{{ message.username
+                  }}</strong>
+                <time :datetime="message.created_at" :title="formatDate(message.created_at)"
+                  class="text-[11px] text-[var(--muted)]">{{ formatTime(message.created_at) }}</time>
+              </div>
             </div>
-          </div>
-          <div v-if="canUseMessage(message)" class="flex shrink-0 items-end">
-            <button type="button"
-              class="icon-button hidden !h-8 !w-8 opacity-0 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 xl:inline-flex"
-              aria-label="Reply" :disabled="sending" @click="selectReply(message)">
-              <ChatIcon name="reply" class="!h-4 !w-4" />
-            </button>
-            <button type="button"
-              class="icon-button hidden !h-8 !w-8 opacity-0 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 xl:inline-flex"
-              aria-label="Forward" :disabled="sending" @click="requestForward(message)">
-              <ChatIcon name="forward" class="!h-4 !w-4" />
-            </button>
-            <button type="button" class="icon-button !h-8 !w-8" aria-label="Message options"
-              :aria-expanded="openMenuId === message.message_id" @click="toggleMenu(message.message_id)">
-              <ChatIcon name="more" class="!h-4 !w-4" />
-            </button>
-          </div>
-        </header>
-        <div v-if="openMenuId === message.message_id && canUseMessage(message)"
-          :id="`${messageElementId(message.message_id)}-options`"
-          class="my-3 grid w-full grid-cols-2 gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] p-1 sm:ml-auto sm:flex sm:w-fit sm:max-w-full sm:flex-wrap">
-          <button type="button" class="chat-button w-full border-transparent sm:w-auto" :disabled="sending"
-            @click="selectReply(message)">
-            <ChatIcon name="reply" class="!h-4 !w-4" />
-            Reply
-          </button>
-
-          <button type="button" class="chat-button w-full border-transparent sm:w-auto" :disabled="sending"
-            @click="requestForward(message)">
-            <ChatIcon name="forward" class="!h-4 !w-4" />
-            Forward
-          </button>
-
-          <button v-if="canContact(message)" type="button"
-            class="chat-button col-span-2 w-full border-transparent sm:w-auto" @click="requestDm(message)">
-            <ChatIcon name="chat" class="!h-4 !w-4" />
-            {{ dmActionLabel(message) }}
-          </button>
-
-          <button v-if="message.is_own" type="button"
-            class="chat-button col-span-2 w-full border-transparent text-[var(--danger)] hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300 sm:w-auto"
-            :disabled="deleting" @click="deleteMessage(message)">
-            <ChatIcon name="trash" class="!h-4 !w-4" />
-            Delete
-          </button>
-        </div>
-        <div class="mt-2 min-w-0 pl-12 text-sm leading-relaxed">
-          <p v-if="message.deleted_at" class="italic text-[var(--muted)]">
-            Original message deleted
-          </p>
-          <template v-else>
-            <blockquote v-if="message.reply"
-              class="mb-3 rounded border-l-[3px] border-[var(--accent)] bg-indigo-400/10 px-3 py-2">
-              <span v-if="message.reply.deleted_at" class="text-xs italic text-[var(--muted)]">Original message
-                deleted</span>
-              <button v-else type="button" class="block w-full text-left" :disabled="jumping"
-                :aria-label="`Jump to original message by ${message.reply.username}`"
-                @click="jumpToMessage(message.reply.message_id)">
-                <strong class="block break-words text-xs text-[var(--accent)]">{{ message.reply.username
-                }}</strong><span v-if="message.reply.content" class="block break-words text-xs">{{
-                    message.reply.content }}</span><img v-if="message.reply.attachment"
-                  :src="message.reply.attachment.url" alt="GIF in original message" width="80" height="60"
-                  class="mt-1 h-[60px] w-20 rounded object-contain" />
+            <div v-if="canUseMessage(message)" class="flex shrink-0 items-end">
+              <button type="button"
+                class="icon-button hidden !h-8 !w-8 opacity-0 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 xl:inline-flex"
+                aria-label="Reply" :disabled="sending" @click="selectReply(message)">
+                <ChatIcon name="reply" class="!h-4 !w-4" />
               </button>
-            </blockquote>
-            <p v-if="message.is_forwarded" class="mb-2 flex items-center gap-2 text-xs italic text-[var(--muted)]">
-              <ChatIcon name="forward" class="!h-3.5 !w-3.5" />Sent forward
+              <button type="button"
+                class="icon-button hidden !h-8 !w-8 opacity-0 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 xl:inline-flex"
+                aria-label="Forward" :disabled="sending" @click="requestForward(message)">
+                <ChatIcon name="forward" class="!h-4 !w-4" />
+              </button>
+              <button type="button"
+                class="message-more-button icon-button hidden !h-8 !w-8 opacity-0 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 sm:inline-flex"
+                aria-label="Message options" :aria-expanded="openMenuId === message.message_id"
+                @click="toggleMenu(message.message_id)">
+                <ChatIcon name="more" class="!h-4 !w-4" />
+              </button>
+
+              <button type="button" class="sr-only focus:not-sr-only sm:hidden" aria-label="Message options"
+                aria-haspopup="dialog" @click="messageActionsSheet?.open(message)">
+                Message options
+              </button>
+            </div>
+          </header>
+          <div v-if="openMenuId === message.message_id && canUseMessage(message)"
+            :id="`${messageElementId(message.message_id)}-options`"
+            class="my-3 hidden w-fit max-w-full flex-wrap gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] p-1 sm:ml-auto sm:flex">
+            <button type="button" class="chat-button w-full border-transparent sm:w-auto" :disabled="sending"
+              @click="selectReply(message)">
+              <ChatIcon name="reply" class="!h-4 !w-4" />
+              Reply
+            </button>
+
+            <button type="button" class="chat-button w-full border-transparent sm:w-auto" :disabled="sending"
+              @click="requestForward(message)">
+              <ChatIcon name="forward" class="!h-4 !w-4" />
+              Forward
+            </button>
+
+            <button v-if="canContact(message)" type="button"
+              class="chat-button col-span-2 w-full border-transparent sm:w-auto" @click="requestDm(message)">
+              <ChatIcon name="chat" class="!h-4 !w-4" />
+              {{ dmActionLabel(message) }}
+            </button>
+
+            <button v-if="message.is_own" type="button"
+              class="chat-button col-span-2 w-full border-transparent text-[var(--danger)] hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300 sm:w-auto"
+              :disabled="deleting" @click="deleteMessage(message)">
+              <ChatIcon name="trash" class="!h-4 !w-4" />
+              Delete
+            </button>
+          </div>
+          <div class="mt-2 min-w-0 pl-12 text-sm leading-relaxed">
+            <p v-if="message.deleted_at" class="italic text-[var(--muted)]">
+              Original message deleted
             </p>
-            <p v-if="message.content" class="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-              {{ message.content }}
-            </p>
-            <img v-if="message.attachment" :src="message.attachment.url" alt="GIF attachment" width="256" height="192"
-              class="mt-2 h-48 w-64 max-w-full rounded-md object-contain" />
-          </template>
-        </div>
-      </li>
-    </ul>
+            <template v-else>
+              <blockquote v-if="message.reply"
+                class="mb-3 rounded border-l-[3px] border-[var(--accent)] bg-indigo-400/10 px-3 py-2">
+                <span v-if="message.reply.deleted_at" class="text-xs italic text-[var(--muted)]">Original message
+                  deleted</span>
+                <button v-else type="button" class="block w-full text-left" :disabled="jumping"
+                  :aria-label="`Jump to original message by ${message.reply.username}`"
+                  @click="jumpToMessage(message.reply.message_id)">
+                  <strong class="block break-words text-xs text-[var(--accent)]">{{ message.reply.username
+                  }}</strong><span v-if="message.reply.content" class="block break-words text-xs">{{
+                      message.reply.content }}</span><img v-if="message.reply.attachment"
+                    :src="message.reply.attachment.url" alt="GIF in original message" width="80" height="60"
+                    class="mt-1 h-[60px] w-20 rounded object-contain" />
+                </button>
+              </blockquote>
+              <p v-if="message.is_forwarded" class="mb-2 flex items-center gap-2 text-xs italic text-[var(--muted)]">
+                <ChatIcon name="forward" class="!h-3.5 !w-3.5" />Sent forward
+              </p>
+              <p v-if="message.content" class="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                {{ message.content }}
+              </p>
+              <img v-if="message.attachment" :src="message.attachment.url" alt="GIF attachment" width="256" height="192"
+                class="mt-2 h-48 w-64 max-w-full rounded-md object-contain" />
+            </template>
+          </div>
+        </li>
+      </ul>
+      <button v-if="!loading && !error && (contextMessageId || !atLatest)" type="button"
+        class="absolute bottom-3 left-1/2 z-10 inline-flex max-w-[calc(100%_-_1.5rem)] -translate-x-1/2 items-center justify-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-sm font-semibold text-[var(--accent)] shadow-lg hover:bg-[var(--hover)] disabled:opacity-50"
+        :disabled="jumping" @click="returnToLatest">
+        <ChatIcon name="chevron" class="!h-4 !w-4" />
+        Back to latest messages
+      </button>
+    </div>
 
     <form v-if="!loading && !error"
       class="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4"
@@ -605,7 +626,8 @@ onUnmounted(() => {
       <div v-if="replyingTo"
         class="mb-3 flex items-start gap-3 rounded-md border-l-[3px] border-[var(--accent)] bg-[var(--panel)] p-3">
         <div class="min-w-0 flex-1">
-          <strong class="block break-words text-xs text-[var(--accent)]">Replying to {{ replyingTo.username }}</strong>
+          <strong class="block break-words text-xs text-[var(--accent)]">Replying to {{ replyingTo.username
+          }}</strong>
           <p v-if="replyingTo.content" class="mt-1 truncate text-xs text-[var(--muted)]">
             {{ replyingTo.content.slice(0, 150) }}
           </p>
@@ -694,5 +716,23 @@ onUnmounted(() => {
         </button>
       </div>
     </dialog>
+    <MessageActionsSheet ref="messageActionsSheet" :messages="messages" :can-use-message="canUseMessage"
+      :can-contact="canContact" :dm-action-label="dmActionLabel" :sending="sending" :deleting="deleting"
+      @reply="selectReply" @forward="requestForward" @dm-request="requestDm" @delete="deleteMessage" />
   </section>
 </template>
+
+<style scoped>
+@media (max-width: 639px) {
+  .message-long-press {
+    -webkit-touch-callout: none;
+  }
+}
+
+/* Keep the control visible on larger touch screens without hover. */
+@media (min-width: 640px) and (hover: none) {
+  .message-more-button {
+    opacity: 1;
+  }
+}
+</style>
