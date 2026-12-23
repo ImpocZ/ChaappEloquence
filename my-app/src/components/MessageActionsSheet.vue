@@ -202,7 +202,7 @@ defineExpose({ startPress, preventNativeMenu, open });
   <dialog
     ref="dialog"
     aria-labelledby="message-actions-title"
-    class="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[85dvh] w-full max-w-none overflow-y-auto rounded-t-xl border border-[var(--line)] bg-[var(--surface)] p-3 pb-[max(1rem,env(safe-area-inset-bottom))] text-[var(--ink)] shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+    class="keyboard-dialog keyboard-sheet fixed inset-x-0 bottom-0 top-auto m-0 max-h-[85dvh] w-full max-w-none overflow-y-auto rounded-t-xl border border-[var(--line)] bg-[var(--surface)] p-3 pb-[max(1rem,env(safe-area-inset-bottom))] text-[var(--ink)] shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
     @close="afterClose"
     @click="$event.target === dialog && close()"
   >

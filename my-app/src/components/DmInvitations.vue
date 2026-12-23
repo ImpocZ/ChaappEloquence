@@ -88,7 +88,7 @@ defineExpose({ refresh: loadInvitations, open });
 <template>
   <dialog
     ref="dialog"
-    class="chat-dialog"
+    class="keyboard-dialog chat-dialog"
     aria-labelledby="requests-title"
     @close="selected = null"
     @cancel="busy && $event.preventDefault()"
