@@ -249,12 +249,27 @@ export function registerAuthRoutes(app, frontendOrigin, io) {
     }
   });
 
-  app.patch("/api/me/username", express.json({ limit: "2kb" }), async (req, res) => {
-    if (req.get("origin") !== new URL(frontendOrigin).origin) {
-      return res.status(403).json({
-        error: "Invalid request origin.",
+  app.patch("/api/me/username", express.json(), async (req, res) => {
+    const receivedOrigin = req.get("origin");
+    const expected = new URL(frontendOrigin);
+    const fetchSite = req.get("sec-fetch-site");
+
+    // Codespaces may forward a same-origin PATCH with a loopback Origin.
+    const codespaceRequest =
+      expected.protocol === "https:" &&
+      expected.hostname.endsWith(".app.github.dev") &&
+      receivedOrigin === `http://localhost:${process.env.PORT ?? "3001"}` &&
+      fetchSite === "same-origin";
+
+    if (receivedOrigin !== expected.origin && !codespaceRequest) {
+      console.warn("Rename origin check:", {
+        received: receivedOrigin,
+        expected: expected.origin,
+        fetchSite,
       });
+      return res.status(403).json({ error: "Invalid request origin." });
     }
+
     const userId = req.session?.userId;
 
     if (userId == null) {

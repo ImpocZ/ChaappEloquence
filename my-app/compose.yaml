@@ -86,14 +86,14 @@ services:
       PORT: "3001"
       FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:?Set FRONTEND_ORIGIN in your env file}"
       GITHUB_CALLBACK_URL: "${GITHUB_CALLBACK_URL:?Set GITHUB_CALLBACK_URL in your env file}"
-      GITHUB_CLIENT_ID: "${GITHUB_CLIENT_ID:?Set GITHUB_CLIENT_ID in your env file}"
-      GITHUB_CLIENT_SECRET_FILE: /run/secrets/github_secret
-      SECRET_KEY1_FILE: /run/secrets/signing_key_1
-      SECRET_KEY2_FILE: /run/secrets/signing_key_2
-      GIF_API_KEY_FILE: /run/secrets/gif_key
-      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID in your env file}"
-      GOOGLE_CLIENT_SECRET_FILE: /run/secrets/google_secret
-      GOOGLE_CALLBACK_URL: "${GOOGLE_CALLBACK_URL:?Set GOOGLE_CALLBACK_URL in your env file}"
+      GITHUB_CLIENT_ID: "${OAUTH_GITHUB_CLIENT_ID:?Set OAUTH_GITHUB_CLIENT_ID}"
+      GITHUB_CLIENT_SECRET: "${OAUTH_GITHUB_CLIENT_SECRET:?Set OAUTH_GITHUB_CLIENT_SECRET}"
+      SECRET_KEY1: "${SECRET_KEY1:?Set SECRET_KEY1 in your env file}"
+      SECRET_KEY2: "${SECRET_KEY2:?Set SECRET_KEY2 in your env file}"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET}"
+      GOOGLE_CALLBACK_URL: "${GOOGLE_CALLBACK_URL:?Set GOOGLE_CALLBACK_URL}"
+      GIF_API_KEY: "${GIF_API_KEY:?Set GIF_API_KEY}"
 
 secrets:
   pg_password:
