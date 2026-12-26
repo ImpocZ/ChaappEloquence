@@ -1,20 +1,21 @@
 x-app-image: &app-image
-  image: ghcr.io/impocz/chaappeloquence:latest
+  # Local builds must include the file-based configuration and new migration.
+  build: .
+  image: ${ELOQUENCE_IMAGE:-}
 
 x-database-environment: &database-environment
   PGHOST: db
   PGPORT: "5432"
   PGDATABASE: chatting_app
-  PGUSER: chatting_app
-  PGPASSWORD: "${PGPASSWORD:?Set PGPASSWORD in your env file}"
 
 services:
   db:
+    secrets: [pg_password]
     image: postgres:17
     environment:
       POSTGRES_DB: chatting_app
       POSTGRES_USER: chatting_app
-      POSTGRES_PASSWORD: "${PGPASSWORD:?Set PGPASSWORD in your env file}"
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -31,17 +32,44 @@ services:
       timeout: 3s
       retries: 12
 
-  setup:
-    <<: *app-image
-    command: ["node", "server/setupDatabase.js"]
+  provision:
+    image: postgres:17
+    command: ["sh", "/provision/provision.sh"]
+    volumes:
+      - ./deploy:/provision:ro
+    secrets: [pg_password, migration_password, runtime_password]
     environment:
       <<: *database-environment
+      PGUSER: chatting_app
+      PGPASSWORD_FILE: /run/secrets/pg_password
+      MIGRATION_PASSWORD_FILE: /run/secrets/migration_password
+      RUNTIME_PASSWORD_FILE: /run/secrets/runtime_password
     depends_on:
       db:
         condition: service_healthy
     restart: "no"
 
+  setup:
+    secrets: [migration_password]
+    <<: *app-image
+    command: ["node", "server/setupDatabase.js"]
+    environment:
+      <<: *database-environment
+      PGUSER: eloquence_migrator
+      PGPASSWORD_FILE: /run/secrets/migration_password
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+    restart: "no"
+
   backend:
+    secrets:
+      - runtime_password
+      - github_secret
+      - google_secret
+      - signing_key_1
+      - signing_key_2
+      - gif_key
     <<: *app-image
     depends_on:
       db:
@@ -52,6 +80,9 @@ services:
       - "0.0.0.0:3001:3001"
     environment:
       <<: *database-environment
+      PGUSER: eloquence_runtime
+      PGPASSWORD_FILE: /run/secrets/runtime_password
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
       PORT: "3001"
       FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:?Set FRONTEND_ORIGIN in your env file}"
       GITHUB_CALLBACK_URL: "${GITHUB_CALLBACK_URL:?Set GITHUB_CALLBACK_URL in your env file}"
@@ -63,6 +94,24 @@ services:
       GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET}"
       GOOGLE_CALLBACK_URL: "${GOOGLE_CALLBACK_URL:?Set GOOGLE_CALLBACK_URL}"
       GIF_API_KEY: "${GIF_API_KEY:?Set GIF_API_KEY}"
+
+secrets:
+  pg_password:
+    environment: PGPASSWORD
+  migration_password:
+    environment: MIGRATION_PASSWORD
+  runtime_password:
+    environment: RUNTIME_PASSWORD
+  github_secret:
+    environment: GITHUB_CLIENT_SECRET
+  google_secret:
+    environment: GOOGLE_CLIENT_SECRET
+  signing_key_1:
+    environment: SECRET_KEY1
+  signing_key_2:
+    environment: SECRET_KEY2
+  gif_key:
+    environment: GIF_API_KEY
 
 volumes:
   postgres_data:

@@ -1,4 +1,5 @@
 <script setup>
+import { apiFetch } from "../composables/tabLogin";
 import { computed, ref } from "vue";
 import ChatIcon from "./ChatIcon.vue";
 
@@ -11,8 +12,7 @@ const result = ref(null);
 
 const confirmation = computed(() => {
   if (!result.value) return "";
-  if (!result.value.existing)
-    return "Invitation sent. Your introductory message was saved.";
+  if (!result.value.existing) return "Invitation sent.";
   switch (result.value.status) {
     case "accepted":
       return "You already have a DM with this user.";
@@ -27,11 +27,11 @@ const confirmation = computed(() => {
 
 async function sendInvitation() {
   const content = introMessage.value.trim();
-  if (!content || content.length > 2000 || sending.value) return;
+  if (content.length > 2000 || sending.value) return;
   sending.value = true;
   error.value = "";
   try {
-    const response = await fetch("/api/dms/invitations", {
+    const response = await apiFetch("/api/dms/invitations", {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -106,18 +106,17 @@ async function sendInvitation() {
         id="dm-invitation-help"
         class="mb-5 text-sm leading-relaxed text-[var(--muted)]"
       >
-        Send one introductory message. You can continue chatting once your
-        invitation is accepted.
+        Leave this blank to start with an empty chat. You can message each other
+        once the invitation is accepted.
       </p>
       <label for="dm-intro-message" class="mb-2 block text-sm font-medium"
-        >Your introduction</label
+        >Introduction (optional)</label
       >
       <textarea
         id="dm-intro-message"
         v-model="introMessage"
         rows="5"
         maxlength="2000"
-        required
         :disabled="sending"
         :aria-invalid="Boolean(error)"
         aria-describedby="dm-invitation-help dm-intro-count dm-invitation-error"
@@ -150,9 +149,7 @@ async function sendInvitation() {
           Cancel</button
         ><button
           type="submit"
-          :disabled="
-            sending || !introMessage.trim() || introMessage.trim().length > 2000
-          "
+          :disabled="sending || introMessage.trim().length > 2000"
           class="chat-button border-transparent bg-indigo-600 text-white hover:!bg-indigo-500"
         >
           <ChatIcon name="send" class="!h-4 !w-4" />{{

@@ -55,13 +55,14 @@ function limited(code, retryAfter, description) {
   };
 }
 
-// Use inside the SAME transaction as saving the message/invitation.
+// The final reservation belongs in the same transaction as the delivery.
+// A preliminary GIF check may enforce a block but never charges a delivery.
 // A denial must be committed so a newly issued spam timeout persists.
 // An allowed reservation is rolled back if the subsequent write fails.
 export async function checkSendLimits(
   db,
   userId,
-  { content = "", gifKey = null, count = 1 } = {},
+  { content = "", gifKey = null, count = 1, reserve = true } = {},
 ) {
   if (!Number.isInteger(count) || count < 1) {
     throw new Error("Invalid message count passed to send limiter.");
@@ -166,6 +167,7 @@ export async function checkSendLimits(
       );
     }
   }
+  if (!reserve) return null;
   await db.query(
     `INSERT INTO send_rate_events (user_id, sent_at, repeat_key, message_count)
      VALUES ($1, $2, $3, $4)`,
@@ -190,7 +192,7 @@ export function sendLimitResponse(res, denial) {
   });
 }
 
-// Move the reservation to the actual save time, after any GIF-provider wait.
+// Move the reservation to the actual save time.
 // This keeps the GIF cooldown at a full 30 seconds after the saved delivery.
 export async function finalizeSendLimits(db, userId, hasGif = false) {
   await db.query(

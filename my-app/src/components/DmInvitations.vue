@@ -1,4 +1,5 @@
 <script setup>
+import { apiFetch } from "../composables/tabLogin";
 import { nextTick, onMounted, ref, watch } from "vue";
 import ChatIcon from "./ChatIcon.vue";
 const emit = defineEmits(["accepted", "count"]);
@@ -19,7 +20,7 @@ async function loadInvitations() {
   loading.value = true;
   error.value = "";
   try {
-    const response = await fetch("/api/dms/invitations", {
+    const response = await apiFetch("/api/dms/invitations", {
       credentials: "include",
     });
     if (!response.ok) throw new Error("Could not load invitations.");
@@ -56,7 +57,7 @@ async function respond(decision) {
   ++generation;
   loading.value = false;
   try {
-    const response = await fetch(`/api/dms/invitations/${roomId}/respond`, {
+    const response = await apiFetch(`/api/dms/invitations/${roomId}/respond`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -137,9 +138,13 @@ defineExpose({ refresh: loadInvitations, open });
         ><strong class="min-w-0 break-words">{{ selected.username }}</strong>
       </div>
       <p
+        v-if="selected.intro_message"
         class="my-5 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--line)] bg-[var(--panel)] p-4 text-sm leading-relaxed"
       >
         {{ selected.intro_message }}
+      </p>
+      <p v-else class="my-5 text-sm text-[var(--muted)]">
+        Accept to start chatting.
       </p>
       <div class="flex flex-wrap justify-end gap-2" :aria-busy="busy">
         <button
