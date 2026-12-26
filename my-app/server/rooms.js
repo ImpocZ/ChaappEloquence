@@ -99,7 +99,7 @@ export function registerRoomRoutes(app, io) {
       }
       res.json(result.rows);
     } catch (error) {
-      console.error("Could not load rooms:", error);
+      console.error("Could not load rooms:", error.code ?? "unknown");
       res.status(500).json({ error: "Could not load rooms." });
     }
   });

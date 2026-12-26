@@ -5,14 +5,29 @@ export const loginMarker = ref("");
 
 export function bindLogin(socket) {
   const marker = loginMarker.value;
+  let retry;
   const end = () => {
+    clearTimeout(retry);
     if (loginMarker.value === marker) loginMarker.value = "";
   };
   socket.on("session:ended", end);
   socket.on("session:expired", end);
-  socket.on("connect_error", (error) => {
+  const onError = (error) => {
     if (error.data?.code === "SESSION_CHANGED") end();
-  });
+    // Socket.IO stops automatic reconnects after a middleware rejection.
+    if (error.data?.code !== "REQUEST_LIMIT") return;
+    clearTimeout(retry);
+    retry = setTimeout(() => {
+      if (marker && loginMarker.value === marker && !socket.connected) socket.connect();
+    }, error.data.retry_after * 1000);
+  };
+  socket.on("connect_error", onError);
+  return () => {
+    clearTimeout(retry);
+    socket.off("connect_error", onError);
+    socket.off("session:ended", end);
+    socket.off("session:expired", end);
+  };
 }
 
 export async function apiFetch(url, options = {}) {

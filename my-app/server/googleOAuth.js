@@ -1,9 +1,10 @@
+import { readSecret } from "./secrets.js";
 import { randomBytes } from "node:crypto";
 import { OAuth2Client } from "google-auth-library";
 
 export function createGoogleOAuth() {
   const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const clientSecret = readSecret("GOOGLE_CLIENT_SECRET");
   const redirectUri = process.env.GOOGLE_CALLBACK_URL;
   if (!clientId || !clientSecret || !redirectUri) return null;
 

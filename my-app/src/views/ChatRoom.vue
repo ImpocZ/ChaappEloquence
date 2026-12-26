@@ -263,8 +263,7 @@
           :archived="selectedRoom.archived"
           @room-unavailable="loadRooms"
           :title="selectedRoom.name || 'Direct message'"
-          :current-username="user.username"
-          :dm-usernames="dmUsernames"
+          :dm-user-ids="dmUserIds"
           @dm-request="startDm"
           @forward-request="openForwardDialog"
         />
@@ -554,8 +553,8 @@ const directMessages = computed(() =>
   rooms.value.filter((room) => room.type === "dm"),
 );
 
-const dmUsernames = computed(() =>
-  directMessages.value.filter((room) => !room.archived).map((room) => room.name),
+const dmUserIds = computed(() =>
+  directMessages.value.filter((room) => !room.archived).map((room) => room.peer_user_id),
 );
 
 const forwardDestinations = computed(() =>
@@ -695,17 +694,13 @@ function closeDmDialog() {
   selectedDmUser.value = null;
 }
 
-async function startDm(username) {
-  if (!username || findingDmUser.value) return;
-
-  const normalized = username.toLowerCase();
-
-  if (normalized === user.value?.username?.toLowerCase()) return;
+async function startDm(userId) {
+  if (!userId || findingDmUser.value) return;
 
   dmActionError.value = "";
 
   const existingRoom = directMessages.value.find(
-    (room) => !room.archived && room.name?.toLowerCase() === normalized,
+    (room) => !room.archived && room.peer_user_id === userId,
   );
 
   if (existingRoom) {
@@ -718,7 +713,7 @@ async function startDm(username) {
 
   try {
     const response = await apiFetch(
-      `/api/dms/user?username=${encodeURIComponent(username)}`,
+      `/api/dms/user?user_id=${encodeURIComponent(userId)}`,
       { credentials: "include" },
     );
 
@@ -886,7 +881,7 @@ watch(
       autoConnect: false,
     });
 
-    bindLogin(notificationSocket);
+    const unbindLogin = bindLogin(notificationSocket);
     notificationSocket.on("user:ready", loadRooms);
     notificationSocket.on("account:deleted", handleAccountDeleted);
     notificationSocket.on("rooms:changed", loadRooms);
@@ -904,6 +899,7 @@ watch(
     });
 
     onCleanup(() => {
+      unbindLogin();
       notificationSocket.disconnect();
     });
 

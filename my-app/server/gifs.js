@@ -1,3 +1,7 @@
+import { readSecret } from "./secrets.js";
+
+const key = readSecret("GIF_API_KEY");
+
 export function registerGifRoutes(app) {
   app.get("/api/gifs", async (req, res) => {
     const userId = req.session?.userId;
@@ -13,8 +17,6 @@ export function registerGifRoutes(app) {
         error: "Keep GIF searches within 200 characters.",
       });
     }
-
-    const key = process.env.GIF_API_KEY;
 
     if (!key) {
       return res.status(503).json({
@@ -111,8 +113,6 @@ export async function getGifBySlug(slug) {
   ) {
     return null;
   }
-  const key = process.env.GIF_API_KEY;
-
   if (!key) {
     throw new Error("GIF service is not configured.");
   }

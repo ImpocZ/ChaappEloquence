@@ -12,16 +12,17 @@ export function sessionChannel(hash) {
   return `session:${hash}`;
 }
 
-export async function activeLoginSession(session) {
+export async function activeLoginSession(session, transaction = null) {
   const hash = tokenHash(session?.sessionToken);
   if (!hash || session?.userId == null) return null;
-  const result = await pool.query(
+  const result = await (transaction ?? pool).query(
     `SELECT sessions.token_hash, sessions.user_id, sessions.expires_at
      FROM auth_sessions AS sessions
      JOIN users ON users.user_id = sessions.user_id
      WHERE sessions.token_hash = $1 AND sessions.user_id = $2
        AND sessions.expires_at > clock_timestamp()
-       AND users.deleted_at IS NULL`,
+       AND users.deleted_at IS NULL
+     ${transaction ? "FOR SHARE OF sessions" : ""}`,
     [hash, session.userId],
   );
   return result.rows[0] ?? null;

@@ -11,10 +11,9 @@ import MessageActionsSheet from "./MessageActionsSheet.vue";
 const props = defineProps({
   roomId: { type: String, required: true },
   title: { type: String, required: true },
-  currentUsername: { type: String, required: true },
   archived: Boolean,
   roomType: { type: String, required: true },
-  dmUsernames: { type: Array, default: () => [] },
+  dmUserIds: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(["dm-request", "forward-request", "room-unavailable"]);
@@ -364,16 +363,13 @@ function canContact(message) {
   return (
     canUseMessage(message) &&
     props.roomType === "general" &&
-    Boolean(message.username) &&
-    Boolean(props.currentUsername) &&
-    message.username.toLowerCase() !== props.currentUsername.toLowerCase()
+    message.is_own === false &&
+    Boolean(message.author_user_id)
   );
 }
 
 function dmActionLabel(message) {
-  const hasDm = props.dmUsernames.some(
-    (username) => username?.toLowerCase() === message.username?.toLowerCase(),
-  );
+  const hasDm = props.dmUserIds.includes(message.author_user_id);
 
   return hasDm ? "Open DM" : "Invite to DM";
 }
@@ -382,7 +378,7 @@ function requestDm(message) {
   if (!canContact(message)) return;
 
   openMenuId.value = null;
-  emit("dm-request", message.username);
+  emit("dm-request", message.author_user_id);
 }
 
 function requestForward(message) {
@@ -590,6 +586,7 @@ async function returnToLatest() {
 }
 
 let socket;
+let unbindLogin;
 let listResizeObserver;
 
 onMounted(() => {
@@ -605,7 +602,7 @@ onMounted(() => {
     auth: { loginMarker: loginMarker.value, roomId: props.roomId },
   });
 
-  bindLogin(socket);
+  unbindLogin = bindLogin(socket);
   socket.on("room:ready", loadMessages);
   socket.on("messages:changed", loadMessages);
 
@@ -636,6 +633,7 @@ onUnmounted(() => {
   window.removeEventListener("resize", resizeDraft);
   window.visualViewport?.removeEventListener("resize", resizeDraft);
   listResizeObserver?.disconnect();
+  unbindLogin?.();
   socket?.disconnect();
 });
 </script>

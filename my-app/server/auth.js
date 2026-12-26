@@ -1,8 +1,15 @@
-// auth.js
+import { readSecret } from "./secrets.js";
+import { validateUsername } from "./username.js";
 import { registerSignup } from "./registration.js";
 import express from "express";
 import { createGoogleOAuth } from "./googleOAuth.js";
-import { githubProfile } from "./githubOAuth.js";
+import { githubProfile, startGitHub } from "./githubOAuth.js";
+import {
+  approveAction,
+  beginVerification,
+  deletionApproved,
+  linkAccount,
+} from "./reauthentication.js";
 import {
   createLoginSession,
   revokeLoginSession,
@@ -34,464 +41,147 @@ export function registerAuthRoutes(app, frontendOrigin, io) {
   }
 
   const signInOrRegister = registerSignup(app, frontendOrigin, finishLogin);
-  const client_id = process.env.GITHUB_CLIENT_ID;
-  const client_secret = process.env.GITHUB_CLIENT_SECRET;
-  const redirect_uri =
-    process.env.GITHUB_CALLBACK_URL ?? "http://localhost:3001/callback";
-
+  const github = {
+    clientId: process.env.GITHUB_CLIENT_ID,
+    clientSecret: readSecret("GITHUB_CLIENT_SECRET"),
+    redirectUri: process.env.GITHUB_CALLBACK_URL ??
+      (frontendOrigin.startsWith("https:") ? frontendOrigin + "/callback" : "http://localhost:3001/callback"),
+  };
   const google = createGoogleOAuth();
+  const providers = {
+    github: {
+      callback: "/callback",
+      configured: Boolean(github.clientId && github.clientSecret && github.redirectUri),
+      start: sensitive => startGitHub(github.clientId, github.redirectUri, sensitive),
+      async profile(code, attempt) {
+        const user = await githubProfile({ ...github, code, verifier: attempt.verifier });
+        return { id: String(user.id), avatar: user.avatar_url };
+      },
+    },
+    google: {
+      callback: "/auth/google/callback",
+      configured: Boolean(google),
+      start: () => google.start(),
+      async profile(code, attempt) {
+        const user = await google.getProfile(code, attempt.nonce);
+        return { id: user.sub, avatar: user.picture };
+      },
+    },
+  };
 
-  app.post("/auth/google/link", async (req, res) => {
-    if (req.get("origin") !== new URL(frontendOrigin).origin) {
-      return res.status(403).send("Invalid linking request.");
-    }
+  function denyVerification(res) {
+    return res.status(403).send(
+      "Verification expired or the account did not match. Return to account settings and try again.",
+    );
+  }
 
-    const userId = req.session?.userId;
-
-    if (userId == null) {
-      return res.status(401).send("Sign in before linking an account.");
-    }
-
-    try {
-      const result = await pool.query(
-        `SELECT 1
-          FROM users
-          WHERE user_id = $1
-          AND deleted_at IS NULL
-          AND EXISTS (
-           SELECT 1
-           FROM auth_accounts
-           WHERE user_id = $1
-         )`,
-        [userId],
-      );
-
-      if (result.rows.length === 0) {
-        req.session = null;
-        return res.status(401).send("Your session is no longer valid.");
+  // The target provider cannot vouch for the existing chat account.
+  function verifyWith(provider, target = null) {
+    const action = target ? "link:" + target : "delete";
+    return async (req, res) => {
+      if (req.get("origin") !== frontendOrigin) {
+        return res.status(403).send("Invalid verification request.");
       }
-
-      if (!google) {
-        return res.status(503).send("Google linking is not configured.");
+      const login = res.locals.login;
+      if (!login) return res.status(401).send("Please sign in again.");
+      if (!providers[provider].configured || (target && !providers[target].configured)) {
+        return res.status(503).send("Account verification is not configured.");
       }
-
-      const { attempt, url } = google.start();
-      req.session.googleAuth = {
-        ...attempt,
-        mode: "link",
-        linkUserId: String(userId),
+      const { attempt, url } = providers[provider].start(true);
+      if (!await beginVerification(login, provider, action, attempt.state)) {
+        return denyVerification(res);
+      }
+      delete req.session.deleteProof;
+      req.session[provider + "Auth"] = {
+        ...attempt, mode: "verify", action, userId: login.user_id,
       };
-
       return res.redirect(303, url);
-    } catch {
-      console.error("Could not start Google linking.");
-      return res.status(500).send("Could not start account linking.");
-    }
-  });
-
-  app.get("/auth/google", (req, res) => {
-    if (!google) {
-      return res.status(503).send("Google sign-in is not configured.");
-    }
-
-    const { attempt, url } = google.start();
-    req.session.googleAuth = attempt;
-    return res.redirect(url);
-  });
-
-  app.post("/auth/github/link", async (req, res) => {
-    if (req.get("origin") !== new URL(frontendOrigin).origin) {
-      return res.status(403).send("Invalid linking request.");
-    }
-
-    const userId = req.session?.userId;
-
-    if (userId == null) {
-      return res.status(401).send("Sign in before linking an account.");
-    }
-
-    try {
-      const result = await pool.query(
-        `SELECT 1
-        FROM users
-        WHERE user_id = $1
-          AND deleted_at IS NULL
-          AND EXISTS (
-           SELECT 1
-           FROM auth_accounts
-           WHERE user_id = $1
-         )`,
-        [userId],
-      );
-
-      if (result.rows.length === 0) {
-        req.session = null;
-        return res.status(401).send("Your session is no longer valid.");
-      }
-
-      if (!client_id || !client_secret || !redirect_uri) {
-        return res.status(503).send("GitHub linking is not configured.");
-      }
-
-      const state = randomBytes(32).toString("hex");
-
-      req.session.githubAuth = {
-        state,
-        expiresAt: Date.now() + 5 * 60 * 1000,
-        mode: "link",
-        linkUserId: String(userId),
-      };
-
-      const url = new URL("https://github.com/login/oauth/authorize");
-
-      url.search = new URLSearchParams({
-        client_id,
-        redirect_uri,
-        scope: "read:user",
-        state,
-      }).toString();
-
-      return res.redirect(303, url.toString());
-    } catch {
-      console.error("Could not start GitHub linking.");
-      return res.status(500).send("Could not start account linking.");
-    }
-  });
-
-  app.get("/auth/github", (req, res) => {
-    if (!client_id || !client_secret || !redirect_uri) {
-      return res.status(503).send("GitHub sign-in is not configured.");
-    }
-    const state = randomBytes(32).toString("hex");
-
-    req.session.githubAuth = {
-      state,
-      expiresAt: Date.now() + 5 * 60 * 1000,
     };
+  }
 
-    const url = new URL("https://github.com/login/oauth/authorize");
-
-    url.search = new URLSearchParams({
-      client_id,
-      redirect_uri,
-      scope: "read:user",
-      state,
-    }).toString();
-
-    res.redirect(url.toString());
-  });
-
-  app.get("/callback", async (req, res) => {
-    const attempt = req.session?.githubAuth;
-    const { state, code } = req.query;
-
-    if (
-      !attempt ||
-      typeof state !== "string" ||
-      state !== attempt.state ||
-      typeof attempt.expiresAt !== "number" ||
-      Date.now() > attempt.expiresAt
-    ) {
-      return res
-        .status(400)
-        .send(
-          "GitHub sign-in expired or could not be verified. Please try again.",
-        );
+  async function completeVerification(req, res, provider, profile, attempt) {
+    const login = res.locals.login;
+    if (attempt.action === "delete") {
+      const proof = randomBytes(32).toString("hex");
+      if (!await approveAction(login, provider, profile.id, attempt, proof)) {
+        return denyVerification(res);
+      }
+      req.session.deleteProof = proof;
+      // The query string only opens the dialog. Deletion still requires a
+      // deliberate, same-origin DELETE with the exact current username.
+      return res.redirect(frontendOrigin + "/chat?confirm=delete");
     }
 
-    delete req.session.githubAuth;
-
-    if (req.query.error) {
-      return res
-        .status(400)
-        .send("GitHub sign-in was cancelled or denied. Please try again.");
+    const target = provider === "github" ? "google" : "github";
+    if (attempt.action !== "link:" + target || !providers[target].configured) {
+      return denyVerification(res);
     }
-
-    if (typeof code !== "string" || !code) {
-      return res.status(400).send("GitHub did not return a sign-in code.");
+    const next = providers[target].start(true);
+    if (!await approveAction(login, provider, profile.id, attempt, next.attempt.state)) {
+      return denyVerification(res);
     }
+    req.session[target + "Auth"] = {
+      ...next.attempt, mode: "link", userId: login.user_id,
+    };
+    return res.redirect(next.url);
+  }
 
-    let user;
-    try {
-      user = await githubProfile({
-        clientId: client_id,
-        clientSecret: client_secret,
-        redirectUri: redirect_uri,
-        code,
-      });
-    } catch (error) {
-      console.error("Could not verify GitHub sign-in:", error.name);
-      return res
-        .status(502)
-        .send(
-          "Could not verify your GitHub account. Please try signing in again.",
-        );
-    }
+  app.post("/auth/google/link", verifyWith("github", "google"));
+  app.post("/auth/github/link", verifyWith("google", "github"));
 
-    const githubId = String(user.id);
-    if (attempt.mode === "link") {
-      const currentUserId = req.session?.userId;
+  for (const [provider, oauth] of Object.entries(providers)) {
+    const key = provider + "Auth";
+    app.post(`/auth/${provider}/verify-delete`, verifyWith(provider));
 
-      if (
-        currentUserId == null ||
-        String(currentUserId) !== attempt.linkUserId
-      ) {
-        return res
-          .status(401)
-          .send("Your signed-in account changed. Start linking again.");
+    app.get(`/auth/${provider}`, (req, res) => {
+      if (!oauth.configured) return res.status(503).send("Sign-in is not configured.");
+      const { attempt, url } = oauth.start(false);
+      req.session[key] = { ...attempt, mode: "login" };
+      return res.redirect(url);
+    });
+
+    app.get(oauth.callback, async (req, res) => {
+      const attempt = req.session?.[key];
+      const { state, code } = req.query;
+      if (!attempt || typeof state !== "string" || state !== attempt.state ||
+          typeof attempt.expiresAt !== "number" || Date.now() >= attempt.expiresAt) {
+        return res.status(400).send("Sign-in expired or could not be verified. Please try again.");
+      }
+      delete req.session[key];
+      if (req.query.error || typeof code !== "string" || !code) {
+        return res.status(400).send("Sign-in was cancelled or denied. Please try again.");
+      }
+      if (!oauth.configured) return res.status(503).send("Sign-in is not configured.");
+      if (attempt.mode !== "login" &&
+          (!res.locals.login || attempt.userId !== res.locals.login.user_id)) {
+        return res.status(401).send("Your sign-in changed. Please start again.");
       }
 
+      let profile;
       try {
-        const db = await pool.connect();
-
-        try {
-          await db.query("BEGIN");
-
-          const userResult = await db.query(
-            `SELECT user_id
-         FROM users
-         WHERE user_id = $1
-           AND EXISTS (
-             SELECT 1
-             FROM auth_accounts
-             WHERE user_id = $1
-           )
-         FOR UPDATE`,
-            [currentUserId],
-          );
-
-          if (userResult.rows.length === 0) {
-            await db.query("ROLLBACK");
-            req.session = null;
-
-            return res.status(401).send("Your account is no longer available.");
-          }
-
-          const existingGithub = await db.query(
-            `SELECT provider_user_id
-         FROM auth_accounts
-         WHERE user_id = $1
-           AND provider = 'github'`,
-            [currentUserId],
-          );
-
-          if (
-            existingGithub.rows.some(
-              (account) => account.provider_user_id !== githubId,
-            )
-          ) {
-            await db.query("ROLLBACK");
-
-            return res
-              .status(409)
-              .send(
-                "Your chat account already has a different GitHub account linked.",
-              );
-          }
-
-          await db.query(
-            `INSERT INTO auth_accounts (
-           user_id,
-           provider,
-           provider_user_id
-         )
-         VALUES ($1, 'github', $2)
-         ON CONFLICT (provider, provider_user_id) DO NOTHING`,
-            [currentUserId, githubId],
-          );
-
-          const ownerResult = await db.query(
-            `SELECT user_id
-            FROM auth_accounts
-            WHERE provider = 'github'
-            AND provider_user_id = $1`,
-            [githubId],
-          );
-
-          if (String(ownerResult.rows[0]?.user_id) !== String(currentUserId)) {
-            await db.query("ROLLBACK");
-
-            return res
-              .status(409)
-              .send("That GitHub account belongs to another chat account.");
-          }
-
-          await db.query("COMMIT");
-        } catch (error) {
-          await db.query("ROLLBACK");
-          throw error;
-        } finally {
-          db.release();
-        }
-
-        return res.redirect(`${frontendOrigin}/chat`);
+        profile = await oauth.profile(code, attempt);
       } catch {
-        console.error("Could not link GitHub account.");
-
-        return res
-          .status(500)
-          .send("Could not link your GitHub account. Please try again.");
-      }
-    }
-    return signInOrRegister(req, res, "github", githubId, user.avatar_url);
-  });
-
-  app.get("/auth/google/callback", async (req, res) => {
-    const attempt = req.session?.googleAuth;
-    const { state, code } = req.query;
-
-    if (
-      !attempt ||
-      typeof state !== "string" ||
-      state !== attempt.state ||
-      typeof attempt.expiresAt !== "number" ||
-      Date.now() > attempt.expiresAt
-    ) {
-      return res
-        .status(400)
-        .send(
-          "Google sign-in expired or could not be verified. Please try again.",
-        );
-    }
-
-    // This attempt has now been consumed.
-    delete req.session.googleAuth;
-
-    if (req.query.error) {
-      return res
-        .status(400)
-        .send("Google sign-in was cancelled or denied. Please try again.");
-    }
-
-    if (typeof code !== "string" || !code) {
-      return res.status(400).send("Google did not return a sign-in code.");
-    }
-
-    if (!google) {
-      return res.status(503).send("Google sign-in is not configured.");
-    }
-
-    let profile;
-    try {
-      profile = await google.getProfile(code, attempt.nonce);
-    } catch {
-      console.error("Could not verify Google sign-in.");
-
-      return res
-        .status(502)
-        .send(
-          "Could not verify your Google account. Please try signing in again.",
-        );
-    }
-
-    if (attempt.mode === "link") {
-      const currentUserId = req.session?.userId;
-
-      if (
-        currentUserId == null ||
-        String(currentUserId) !== attempt.linkUserId
-      ) {
-        return res
-          .status(401)
-          .send("Your signed-in account changed. Start linking again.");
+        return res.status(502).send("Could not verify the provider account. Please try again.");
       }
 
-      try {
-        const db = await pool.connect();
-
-        try {
-          await db.query("BEGIN");
-
-          // Lock the account while updating its linked identities.
-          const userResult = await db.query(
-            `SELECT user_id
-            FROM users
-            WHERE user_id = $1
-            AND EXISTS (
-            SELECT 1
-            FROM auth_accounts
-            WHERE user_id = $1
-           )
-         FOR UPDATE`,
-            [currentUserId],
-          );
-
-          if (userResult.rows.length === 0) {
-            await db.query("ROLLBACK");
-            req.session = null;
-
-            return res.status(401).send("Your account is no longer available.");
+      switch (attempt.mode) {
+        case "login":
+          return signInOrRegister(req, res, provider, profile.id, profile.avatar);
+        case "verify":
+          return completeVerification(req, res, provider, profile, attempt);
+        case "link": {
+          const status = await linkAccount(res.locals.login, provider, profile.id, state);
+          if (status === 403) return denyVerification(res);
+          if (status === 409) {
+            return res.status(409).send("That account conflicts with an existing sign-in.");
           }
-
-          const existingGoogle = await db.query(
-            `SELECT provider_user_id
-            FROM auth_accounts
-            WHERE user_id = $1
-            AND provider = 'google'`,
-            [currentUserId],
-          );
-
-          if (
-            existingGoogle.rows.some(
-              (account) => account.provider_user_id !== profile.sub,
-            )
-          ) {
-            await db.query("ROLLBACK");
-
-            return res
-              .status(409)
-              .send(
-                "Your chat account already has a different Google account linked.",
-              );
-          }
-
-          await db.query(
-            `INSERT INTO auth_accounts (
-                user_id,
-                provider,
-                provider_user_id
-              )
-              VALUES ($1, 'google', $2)
-              ON CONFLICT (provider, provider_user_id) DO NOTHING`,
-            [currentUserId, profile.sub],
-          );
-
-          const ownerResult = await db.query(
-            `SELECT user_id
-            FROM auth_accounts
-            WHERE provider = 'google'
-              AND provider_user_id = $1`,
-            [profile.sub],
-          );
-
-          if (String(ownerResult.rows[0]?.user_id) !== String(currentUserId)) {
-            await db.query("ROLLBACK");
-
-            return res
-              .status(409)
-              .send("That Google account belongs to another chat account.");
-          }
-
-          await db.query("COMMIT");
-        } catch (error) {
-          await db.query("ROLLBACK");
-          throw error;
-        } finally {
-          db.release();
+          return res.redirect(frontendOrigin + "/chat");
         }
-
-        return res.redirect(`${frontendOrigin}/chat`);
-      } catch {
-        console.error("Could not link Google account.");
-
-        return res
-          .status(500)
-          .send("Could not link your Google account. Please try again.");
+        default:
+          return denyVerification(res);
       }
-    }
-
-    return signInOrRegister(req, res, "google", profile.sub, profile.picture);
-  });
+    });
+  }
 
   app.post("/api/logout", async (req, res) => {
     // Use browser Fetch Metadata when available, otherwise verify Origin.
@@ -550,24 +240,17 @@ export function registerAuthRoutes(app, frontendOrigin, io) {
         username: profile.username,
         avatar: profile.avatar_url,
         linkedProviders: profile.linked_providers,
+        deletionVerified: await deletionApproved(res.locals.login, req.session.deleteProof),
         loginMarker: res.locals.loginMarker,
       });
     } catch (error) {
-      console.error("Could not load chat profile:", error.message);
+      console.error("Could not load chat profile:", error.code ?? "unknown");
       return res.status(500).json({ error: "Could not load chat profile." });
     }
   });
 
-  app.patch("/api/me/username", express.json(), async (req, res) => {
-    const receivedOrigin = req.get("origin");
-    const expectedOrigin = new URL(frontendOrigin).origin;
-
-    if (receivedOrigin !== expectedOrigin) {
-      console.warn("Rename origin check:", {
-        received: receivedOrigin,
-        expected: expectedOrigin,
-      });
-
+  app.patch("/api/me/username", express.json({ limit: "2kb" }), async (req, res) => {
+    if (req.get("origin") !== new URL(frontendOrigin).origin) {
       return res.status(403).json({
         error: "Invalid request origin.",
       });
@@ -578,14 +261,8 @@ export function registerAuthRoutes(app, frontendOrigin, io) {
       return res.status(401).json({ error: "Not signed in." });
     }
 
-    const username =
-      typeof req.body?.username === "string" ? req.body.username.trim() : "";
-
-    if (!username || username.length > 30) {
-      return res.status(400).json({
-        error: "Choose a username between 1 and 30 characters.",
-      });
-    }
+    const { username, error } = validateUsername(req.body?.username);
+    if (error) return res.status(400).json({ error });
 
     try {
       const result = await pool.query(
@@ -628,28 +305,21 @@ export function registerAuthRoutes(app, frontendOrigin, io) {
     }
   });
 
-  app.post("/api/me/username", express.json(), async (req, res) => {
+  app.post("/api/me/username", express.json({ limit: "2kb" }), async (req, res) => {
     const userId = req.session?.userId;
 
     if (userId == null) {
       return res.status(401).json({ error: "Not signed in." });
     }
 
-    const submittedUsername = req.body?.username;
-    const username =
-      typeof submittedUsername === "string" ? submittedUsername.trim() : "";
-
-    if (username.length === 0 || username.length > 30) {
-      return res.status(400).json({
-        error: "Choose a username between 1 and 30 characters.",
-      });
-    }
+    const { username, error } = validateUsername(req.body?.username);
+    if (error) return res.status(400).json({ error });
 
     try {
       const result = await pool.query(
         `UPDATE users
         SET username = $1
-        WHERE user_id = $2 AND username IS NULL
+        WHERE user_id = $2 AND username IS NULL AND deleted_at IS NULL
         RETURNING username`,
         [username, userId],
       );
@@ -671,7 +341,7 @@ export function registerAuthRoutes(app, frontendOrigin, io) {
           .json({ error: "That username is already taken." });
       }
 
-      console.error("Could not save username:", error.message);
+      console.error("Could not save username:", error.code ?? "unknown");
       return res.status(500).json({ error: "Could not save username." });
     }
   });

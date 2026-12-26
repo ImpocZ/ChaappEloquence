@@ -2,6 +2,8 @@
 import express from "express";
 import { pool } from "./db.js";
 import { getGifBySlug } from "./gifs.js";
+import { activeLoginSession } from "./loginSessions.js";
+import { accountWait, rejectRequest } from "./requestLimits.js";
 import {
   checkSendLimits,
   finalizeSendLimits,
@@ -58,6 +60,59 @@ async function notifyDirectMessages(io, roomIds, senderId) {
   }
 }
 
+// Repeat every check after a provider wait. Only the final transaction can
+// reserve a delivery, and it holds the membership and reply locks through save.
+async function checkMessageSend(db, send, { reserve, session }) {
+  const { userId, roomId, replyToMessageId, content, gifSlug } = send;
+  if (!(await lockSendingUsers(db, userId, replyToMessageId))) {
+    return { status: 403, error: "An active account and nickname are required." };
+  }
+  // A GIF lookup can outlast the login. Lock the session before charging quota.
+  if (session && !(await activeLoginSession(session, db))) {
+    return { status: 401, error: "Please sign in again." };
+  }
+  if (!(await canDeliver(db, userId, [roomId]))) {
+    return {
+      status: 403,
+      code: "ROOM_UNAVAILABLE",
+      error: "This conversation is archived or unavailable.",
+    };
+  }
+  if (replyToMessageId !== null) {
+    const target = await db.query(
+      `SELECT original.message_id
+       FROM messages AS original
+       JOIN memberships AS author ON author.membership_id = original.membership_id
+       JOIN users ON users.user_id = author.user_id
+       WHERE original.message_id = $1 AND author.room_id = $2
+         AND original.deleted_at IS NULL AND users.deleted_at IS NULL
+       FOR SHARE OF original`,
+      [replyToMessageId, roomId],
+    );
+    if (!target.rows.length) {
+      return { status: 403, error: "That message is unavailable for replies." };
+    }
+  }
+  return checkSendLimits(db, userId, { content, gifKey: gifSlug, reserve });
+}
+
+// Reject unavailable rooms and blocked senders before spending provider quota.
+// Commit newly issued spam penalties, then release the client before any fetch.
+async function screenGifRequest(send) {
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const denial = await checkMessageSend(db, send, { reserve: false });
+    await db.query("COMMIT");
+    return denial;
+  } catch (error) {
+    await db.query("ROLLBACK");
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+
 export function registerMessageRoutes(app, io) {
   app.post("/api/rooms/:roomId/messages", express.json(), async (req, res) => {
     const userId = req.session?.userId;
@@ -109,53 +164,20 @@ export function registerMessageRoutes(app, io) {
       });
     }
 
+    const send = { userId, roomId, replyToMessageId, content, gifSlug };
     let db;
     let transactionOpen = false;
     try {
-      db = await pool.connect();
-      await db.query("BEGIN");
-      transactionOpen = true;
-      if (!(await lockSendingUsers(db, userId, replyToMessageId))) {
-        return res
-          .status(403)
-          .json({ error: "An active account and nickname are required." });
-      }
-      if (!(await canDeliver(db, userId, [roomId]))) {
-        return res.status(403).json({
-          code: "ROOM_UNAVAILABLE",
-          error: "This conversation is archived or unavailable.",
-        });
-      }
-      // Reject missing/deleted reply targets before issuing a spam penalty.
-      if (replyToMessageId !== null) {
-        const target = await db.query(
-          `SELECT original.message_id
-           FROM messages AS original
-           JOIN memberships AS author ON author.membership_id = original.membership_id
-           JOIN users ON users.user_id = author.user_id
-           WHERE original.message_id = $1 AND author.room_id = $2
-             AND original.deleted_at IS NULL AND users.deleted_at IS NULL
-           FOR SHARE OF original`,
-          [replyToMessageId, roomId],
-        );
-        if (!target.rows.length) {
-          return res
-            .status(403)
-            .json({ error: "That message is unavailable for replies." });
-        }
-      }
-      const denial = await checkSendLimits(db, userId, {
-        content,
-        gifKey: gifSlug,
-      });
-      if (denial) {
-        await db.query("COMMIT");
-        transactionOpen = false;
-        return sendLimitResponse(res, denial);
-      }
       let gif = null;
 
       if (gifSlug !== null) {
+        const denied = await screenGifRequest(send);
+        if (denied) return sendLimitResponse(res, denied);
+
+        // Failed provider attempts cost requests but never count as deliveries.
+        const wait = await accountWait(userId, "verifyGif");
+        if (wait) return rejectRequest(res, wait);
+
         try {
           gif = await getGifBySlug(gifSlug);
         } catch (error) {
@@ -171,6 +193,19 @@ export function registerMessageRoutes(app, io) {
             error: "That GIF is no longer available. Choose another.",
           });
         }
+      }
+
+      db = await pool.connect();
+      await db.query("BEGIN");
+      transactionOpen = true;
+      const denial = await checkMessageSend(db, send, {
+        reserve: true,
+        session: gif ? req.session : null,
+      });
+      if (denial) {
+        await db.query("COMMIT");
+        transactionOpen = false;
+        return sendLimitResponse(res, denial);
       }
 
       const result = await db.query(
@@ -258,7 +293,7 @@ export function registerMessageRoutes(app, io) {
 
       return res.status(201).json(result.rows[0]);
     } catch (error) {
-      console.error("Could not save message:", error.message);
+      console.error("Could not save message:", error.code ?? "unknown");
 
       return res.status(500).json({
         error: "Could not save message.",
@@ -369,6 +404,8 @@ export function registerMessageRoutes(app, io) {
                     END AS attachment,
                     users.username,
                     users.avatar_url AS avatar,
+                    CASE WHEN users.deleted_at IS NULL AND messages.deleted_at IS NULL
+                         THEN sender.user_id END AS author_user_id,
                     (users.deleted_at IS NOT NULL) AS author_deleted,
                     (sender.user_id = viewer.user_id) AS is_own,
                     CASE
@@ -451,7 +488,7 @@ export function registerMessageRoutes(app, io) {
       res.set("X-Has-Older", String(messages.length > size));
       return res.json(messages.slice(0, size).reverse());
     } catch (error) {
-      console.error("Could not load messages:", error.message);
+      console.error("Could not load messages:", error.code ?? "unknown");
 
       return res.status(500).json({
         error: "Could not load messages.",
@@ -553,6 +590,8 @@ export function registerMessageRoutes(app, io) {
               END AS attachment,
               users.username,
               users.avatar_url AS avatar,
+              CASE WHEN users.deleted_at IS NULL AND context.deleted_at IS NULL
+                   THEN sender.user_id END AS author_user_id,
               (users.deleted_at IS NOT NULL) AS author_deleted,
               (sender.user_id = $1) AS is_own,
               CASE
@@ -622,7 +661,7 @@ export function registerMessageRoutes(app, io) {
 
         return res.json(result.rows);
       } catch (error) {
-        console.error("Could not load message context:", error.message);
+        console.error("Could not load message context:", error.code ?? "unknown");
 
         return res.status(500).json({
           error: "Could not load the original message.",
@@ -689,7 +728,7 @@ export function registerMessageRoutes(app, io) {
 
       return res.status(204).end();
     } catch (error) {
-      console.error("Could not delete message:", error.message);
+      console.error("Could not delete message:", error.code ?? "unknown");
 
       return res.status(500).json({
         error: "Could not delete the message.",
@@ -900,7 +939,7 @@ export function registerMessageRoutes(app, io) {
           forwarded_count: result.rows.length,
         });
       } catch (error) {
-        console.error("Could not forward message:", error.message);
+        console.error("Could not forward message:", error.code ?? "unknown");
 
         return res.status(500).json({
           error: "Could not forward the message.",
