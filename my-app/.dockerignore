@@ -27,3 +27,5 @@ migrations/**
 **/*.dump
 **/*.bak
 **/*.log
+tests
+**/tests
