@@ -19,7 +19,7 @@
         href="/chat"
         class="flex min-w-0 items-center gap-2 text-xl font-bold tracking-tight"
       >
-        <ChatIcon name="chat" class="!h-7 !w-7" /><span>Eloquence</span>
+        <img src="/icons/eloquence.svg" alt="" class="h-7 w-7" /><span>Eloquence</span>
       </a>
       <div class="flex items-center gap-2">
         <button
@@ -109,6 +109,7 @@
           @click="showSection(tab.type)"
         >
           {{ tab.label }}
+          <span v-if="tab.type === 'dm' && directMessages.some(room => room.has_unread)" class="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-xs font-black text-white" aria-label="Unread direct messages">!</span>
         </button>
         <button
           type="button"
@@ -169,30 +170,30 @@
                 : selectedRoom?.name || "Direct message"
             }}
           </h2>
-          <button
-            type="button"
-            class="icon-button shrink-0"
-            aria-label="Find a user"
-            aria-haspopup="dialog"
-            @click="searchDialog?.showModal()"
-          >
-            <ChatIcon name="search" />
-          </button>
         </template>
+        <button
+          v-if="selectedRoom && !(mobileSection === 'dm' && mobileDmListOpen)"
+          type="button"
+          class="icon-button shrink-0"
+          aria-label="Search messages"
+          @click="conversation?.toggleSearch()"
+        >
+          <ChatIcon name="search" />
+        </button>
       </div>
     </div>
 
     <div
       class="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[11rem_minmax(0,1fr)_13rem] xl:grid-cols-[14rem_minmax(0,1fr)_16rem]"
     >
-      <MobileDmList
+      <UserSearch
         v-if="mobileSection === 'dm' && mobileDmListOpen"
         class="lg:hidden"
         :rooms="directMessages"
         :loading="roomsLoading"
         :selected-room-id="selectedRoom?.room_id"
         @select="selectRoom"
-        @find-user="searchDialog?.showModal()"
+        @invite="openDmDialog"
       />
       <aside
         class="hidden min-h-0 flex-col border-r border-[var(--line)] lg:flex"
@@ -254,10 +255,13 @@
         "
       >
         <RoomConversation
+          ref="conversation"
           v-if="selectedRoom"
           :key="`${selectedRoom.room_id}:${user.username}:${conversationVisit}`"
           :room-id="String(selectedRoom.room_id)"
           :room-type="selectedRoom.type"
+          :archived="selectedRoom.archived"
+          @room-unavailable="loadRooms"
           :title="selectedRoom.name || 'Direct message'"
           :current-username="user.username"
           :dm-usernames="dmUsernames"
@@ -279,8 +283,8 @@
           <button
             v-if="!roomsLoading"
             type="button"
-            class="chat-button"
-            @click="searchDialog?.showModal()"
+            class="chat-button lg:hidden"
+            @click="showSection('dm')"
           >
             Find a user
           </button>
@@ -306,50 +310,13 @@
             >
           </button>
         </header>
-        <button
-          type="button"
-          class="chat-button mx-3 mb-4 mt-2 justify-start text-[var(--muted)]"
-          aria-haspopup="dialog"
-          @click="searchDialog?.showModal()"
-        >
-          <ChatIcon name="search" />Find a user
-        </button>
-        <nav
-          aria-label="Direct messages"
-          class="chat-scroll min-h-0 flex-1 overflow-y-auto px-3"
-        >
-          <button
-            v-for="room in directMessages"
-            :key="room.room_id"
-            type="button"
-            class="flex min-h-14 w-full items-center gap-3 border-b border-[var(--line)] px-2 py-3 text-left text-sm hover:bg-[var(--hover)]"
-            :class="{
-              'bg-[var(--selected)]': selectedRoom?.room_id === room.room_id,
-            }"
-            :aria-pressed="selectedRoom?.room_id === room.room_id"
-            @click="selectRoom(room)"
-          >
-            <img
-              v-if="room.avatar"
-              :src="room.avatar"
-              alt=""
-              referrerpolicy="no-referrer"
-              class="h-8 w-8 shrink-0 rounded-full object-cover"
-            /><span
-              v-else
-              class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-400/30 font-bold text-[var(--accent)]"
-              >{{ room.name?.charAt(0).toUpperCase() || "?" }}</span
-            ><span class="min-w-0 break-words">{{
-              room.name || "Direct message"
-            }}</span>
-          </button>
-          <p
-            v-if="!roomsLoading && !directMessages.length"
-            class="p-3 text-sm text-[var(--muted)]"
-          >
-            No direct messages yet.
-          </p>
-        </nav>
+        <UserSearch
+          :rooms="directMessages"
+          :loading="roomsLoading"
+          :selected-room-id="selectedRoom?.room_id"
+          @select="selectRoom"
+          @invite="openDmDialog"
+        />
       </aside>
     </div>
 
@@ -358,24 +325,6 @@
       @count="requestCount = $event"
       @accepted="handleInvitationAccepted"
     />
-    <dialog
-      ref="searchDialog"
-      class="keyboard-dialog chat-dialog"
-      aria-labelledby="user-search-title"
-    >
-      <header class="mb-4 flex items-center justify-between">
-        <h2 id="user-search-title" class="font-semibold">Find a user</h2>
-        <button
-          type="button"
-          class="icon-button"
-          aria-label="Close user search"
-          @click="searchDialog.close()"
-        >
-          <ChatIcon name="close" />
-        </button>
-      </header>
-      <UserSearch @select="chooseDmUser" />
-    </dialog>
     <dialog
       :open="findingDmUser || Boolean(dmActionError)"
       class="keyboard-dialog fixed bottom-4 left-4 right-4 top-auto z-20 m-auto max-w-md rounded-md border border-[var(--line)] bg-[var(--panel)] p-3 text-sm text-[var(--ink)]"
@@ -487,8 +436,13 @@
                 :disabled="forwarding"
               />
 
+              <DmAvatar
+                v-if="room.type === 'dm'"
+                :avatar="room.avatar"
+                :name="room.name"
+              />
+              <ChatIcon v-else name="hash" class="mx-1.5" />
               <span class="min-w-0 break-words">
-                {{ room.type === "general" ? "#" : "DM:" }}
                 {{ room.name || "Direct message" }}
               </span>
             </label>
@@ -518,8 +472,8 @@
       </template>
     </dialog>
   </div>
-  <p v-else class="p-6">
-    You’re signed out.
+  <p v-else class="grid min-h-dvh place-content-center gap-3 p-6 text-center">
+    {{ ended ? "This tab’s session ended or changed." : "You’re signed out." }}
     <RouterLink to="/" class="text-[var(--accent)] underline"
       >Go to sign in</RouterLink
     >
@@ -527,6 +481,7 @@
 </template>
 
 <script setup>
+import { apiFetch, bindLogin, loginMarker } from "../composables/tabLogin";
 import { computed, nextTick, ref, watch } from "vue";
 import { io } from "socket.io-client";
 import { useRouter } from "vue-router";
@@ -537,15 +492,15 @@ import UserSearch from "../components/UserSearch.vue";
 import DmInvitationForm from "../components/DmInvitationForm.vue";
 import DmInvitations from "../components/DmInvitations.vue";
 import AccountSettings from "../components/AccountSettings.vue";
-import MobileDmList from "../components/MobileDmList.vue";
+import DmAvatar from "../components/DmAvatar.vue";
 import ChatIcon from "../components/ChatIcon.vue";
 import { useTheme } from "../composables/useTheme";
 
 const { theme, setTheme } = useTheme();
 const mobileSection = ref("general");
 const requestCount = ref(0);
-const searchDialog = ref(null);
-const { user, loading, error, logout } = useAuth();
+const conversation = ref(null);
+const { user, loading, error, logout, ended } = useAuth();
 const router = useRouter();
 const loggingOut = ref(false);
 const logoutError = ref("");
@@ -573,11 +528,7 @@ async function handleLogout() {
 
   try {
     await logout();
-    await router.replace("/");
-
-    window.alert(
-      "You are signed out of the chat app. If you are using a shared computer, also sign out of GitHub or Google to prevent someone else from signing back in as you.",
-    );
+    await router.replace({ path: "/", query: { notice: "logout" } });
   } catch (err) {
     logoutError.value = err.message;
   } finally {
@@ -604,16 +555,22 @@ const directMessages = computed(() =>
 );
 
 const dmUsernames = computed(() =>
-  directMessages.value.map((room) => room.name),
+  directMessages.value.filter((room) => !room.archived).map((room) => room.name),
 );
 
 const forwardDestinations = computed(() =>
   rooms.value.filter(
     (room) =>
-      room.type === "dm" ||
+      (room.type === "dm" && !room.archived) ||
       (forwardSource.value?.roomType === "general" && room.type === "general"),
   ),
 );
+
+// A contact can delete their account while the forward dialog is open.
+watch(forwardDestinations, (destinations) => {
+  const allowed = new Set(destinations.map((room) => String(room.room_id)));
+  forwardDestinationIds.value = forwardDestinationIds.value.filter((id) => allowed.has(id));
+});
 
 function handleAccountDeleted() {
   try {
@@ -624,7 +581,7 @@ function handleAccountDeleted() {
     // Browser storage may be unavailable.
   }
 
-  window.location.replace("/");
+  window.location.replace("/?notice=deleted");
 }
 
 async function handleUsernameRenamed(username) {
@@ -659,12 +616,24 @@ function readSavedRoomId() {
   }
 }
 
+let roomRequest = 0;
+const pendingPresence = new Map();
+
+function setPresence({ userId, online }) {
+  if (roomsLoading.value) pendingPresence.set(userId, online);
+  for (const room of directMessages.value) {
+    if (String(room.peer_user_id) === userId) room.online = online;
+  }
+}
+
 async function loadRooms() {
+  const version = ++roomRequest;
+  pendingPresence.clear();
   roomsLoading.value = true;
   roomsError.value = "";
 
   try {
-    const response = await fetch("/api/rooms", {
+    const response = await apiFetch("/api/rooms", {
       credentials: "include",
     });
 
@@ -672,7 +641,14 @@ async function loadRooms() {
       throw new Error(`Room request failed (${response.status})`);
     }
 
-    rooms.value = await response.json();
+    const data = await response.json();
+    if (version !== roomRequest || !user.value) return;
+    rooms.value = data;
+    for (const room of directMessages.value) {
+      room.online =
+        pendingPresence.get(String(room.peer_user_id)) ?? room.online;
+    }
+    pendingPresence.clear();
 
     const preferredRoomId = selectedRoom.value?.room_id ?? readSavedRoomId();
 
@@ -684,10 +660,11 @@ async function loadRooms() {
       rooms.value[0] ??
       null;
   } catch (err) {
+    if (version !== roomRequest) return;
     console.error("Could not load rooms:", err);
     roomsError.value = "Could not load your rooms. Try refreshing.";
   } finally {
-    roomsLoading.value = false;
+    if (version === roomRequest) roomsLoading.value = false;
   }
 }
 
@@ -728,7 +705,7 @@ async function startDm(username) {
   dmActionError.value = "";
 
   const existingRoom = directMessages.value.find(
-    (room) => room.name?.toLowerCase() === normalized,
+    (room) => !room.archived && room.name?.toLowerCase() === normalized,
   );
 
   if (existingRoom) {
@@ -740,7 +717,7 @@ async function startDm(username) {
   findingDmUser.value = true;
 
   try {
-    const response = await fetch(
+    const response = await apiFetch(
       `/api/dms/user?username=${encodeURIComponent(username)}`,
       { credentials: "include" },
     );
@@ -803,7 +780,7 @@ async function forwardMessage() {
   forwardError.value = "";
 
   try {
-    const response = await fetch(
+    const response = await apiFetch(
       `/api/rooms/${source.roomId}/messages/${source.messageId}/forward`,
       {
         method: "POST",
@@ -818,6 +795,7 @@ async function forwardMessage() {
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
 
+      if (data.code === "ROOM_UNAVAILABLE") loadRooms();
       forwardError.value = data.error || "Could not forward the message.";
       return;
     }
@@ -861,10 +839,6 @@ function selectMobileRoom(event) {
   if (room) selectRoom(room);
 }
 
-function chooseDmUser(person) {
-  searchDialog.value?.close();
-  startDm(person.username);
-}
 watch(
   () => selectedRoom.value?.type,
   (type) => {
@@ -895,6 +869,8 @@ watch(
   () => Boolean(user.value?.username),
   (hasUsername, _previous, onCleanup) => {
     if (!hasUsername) {
+      roomRequest++;
+      pendingPresence.clear();
       rooms.value = [];
       selectedRoom.value = null;
       selectedDmUser.value = null;
@@ -906,12 +882,19 @@ watch(
     const notificationSocket = io({
       withCredentials: true,
       forceNew: true,
+      auth: { loginMarker: loginMarker.value },
       autoConnect: false,
     });
 
+    bindLogin(notificationSocket);
     notificationSocket.on("user:ready", loadRooms);
     notificationSocket.on("account:deleted", handleAccountDeleted);
     notificationSocket.on("rooms:changed", loadRooms);
+    notificationSocket.on("dm:changed", loadRooms);
+    notificationSocket.on("presence:changed", setPresence);
+    notificationSocket.on("disconnect", () => {
+      for (const room of directMessages.value) room.online = false;
+    });
 
     notificationSocket.on("user:ready", refreshInvitations);
     notificationSocket.on("invitations:changed", refreshInvitations);

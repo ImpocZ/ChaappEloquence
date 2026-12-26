@@ -7,6 +7,7 @@ const props = defineProps({
   canUseMessage: { type: Function, required: true },
   canContact: { type: Function, required: true },
   dmActionLabel: { type: Function, required: true },
+  archived: Boolean,
   sending: { type: Boolean, default: false },
   deleting: { type: Boolean, default: false },
 });
@@ -136,6 +137,7 @@ function afterClose() {
 async function choose(action) {
   const message = selected.value;
   if (!message || !props.canUseMessage(message)) return close();
+  if (action === "reply" && props.archived) return;
   if (["reply", "forward"].includes(action) && props.sending) return;
   if (action === "delete" && (!message.is_own || props.deleting)) return;
   if (action === "dm-request" && !props.canContact(message)) return;
@@ -230,6 +232,7 @@ defineExpose({ startPress, preventNativeMenu, open });
       class="grid grid-cols-2 gap-1 rounded-md border border-[var(--line)] bg-[var(--panel)] p-1"
     >
       <button
+        v-if="!props.archived"
         type="button"
         class="chat-button w-full border-transparent"
         :disabled="props.sending"
@@ -238,6 +241,7 @@ defineExpose({ startPress, preventNativeMenu, open });
         <ChatIcon name="reply" /> Reply
       </button>
       <button
+        :class="{ 'col-span-2': props.archived }"
         type="button"
         class="chat-button w-full border-transparent"
         :disabled="props.sending"

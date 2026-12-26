@@ -1,16 +1,32 @@
 import { Server } from "socket.io";
 import { pool } from "./db.js";
+import {
+  activeLoginSession,
+  loginMarker,
+  sessionChannel,
+} from "./loginSessions.js";
 
-async function accountIsActive(userId) {
-  const result = await pool.query(
-    `SELECT 1
-     FROM users
-     WHERE user_id = $1
-       AND deleted_at IS NULL`,
-    [userId],
-  );
-
-  return result.rows.length > 0;
+// Only notification sockets count. Changing rooms must not toggle presence.
+async function updateContacts(io, userId) {
+  try {
+    const { rows } = await pool.query(
+      `SELECT DISTINCT peer.user_id
+       FROM memberships mine
+       JOIN rooms r ON r.room_id = mine.room_id AND r.type = 'dm'
+       JOIN memberships peer ON peer.room_id = mine.room_id
+       WHERE mine.user_id = $1 AND peer.user_id <> mine.user_id
+         AND mine.membership_active AND peer.membership_active`,
+      [userId],
+    );
+    if (!rows.length) return;
+    const online = (await io.in(`online:${userId}`).fetchSockets()).length > 0;
+    io.to(rows.map((row) => `online:${row.user_id}`)).emit("presence:changed", {
+      userId,
+      online,
+    });
+  } catch (error) {
+    console.error("Could not update DM presence:", error.message);
+  }
 }
 
 export function setupRealtime(httpServer, sessionMiddleware, frontendOrigin) {
@@ -27,16 +43,24 @@ export function setupRealtime(httpServer, sessionMiddleware, frontendOrigin) {
     const userId = socket.request.session?.userId;
     const roomId = socket.handshake.auth.roomId;
 
-    if (userId == null) {
-      return next(new Error("Not signed in."));
-    }
+    const changed = () => {
+      const error = new Error("Please sign in again.");
+      error.data = { code: "SESSION_CHANGED" };
+      next(error);
+    };
+    if (userId == null) return changed();
 
     try {
-      if (!(await accountIsActive(userId))) {
-        return next(new Error("Your account is no longer available."));
+      const session = await activeLoginSession(socket.request.session);
+      if (
+        !session ||
+        socket.handshake.auth.loginMarker !== loginMarker(session)
+      ) {
+        return changed();
       }
-
-      socket.data.userId = String(userId);
+      socket.data.userId = String(session.user_id);
+      socket.data.sessionHash = session.token_hash;
+      socket.data.expiresAt = new Date(session.expires_at).getTime();
 
       if (roomId === undefined) {
         return next();
@@ -71,8 +95,9 @@ export function setupRealtime(httpServer, sessionMiddleware, frontendOrigin) {
     }
   });
 
-  io.on("connection", async socket => {
+  io.on("connection", async (socket) => {
     try {
+      await socket.join(sessionChannel(socket.data.sessionHash));
       await socket.join(`user:${socket.data.userId}`);
 
       if (socket.data.roomId) {
@@ -80,14 +105,49 @@ export function setupRealtime(httpServer, sessionMiddleware, frontendOrigin) {
       }
 
       // Cover deletion occurring while this connection was joining.
-      if (!(await accountIsActive(socket.data.userId))) {
+      if (
+        !(await activeLoginSession(socket.request.session)) ||
+        !socket.connected
+      ) {
         socket.disconnect(true);
         return;
       }
 
+      const expire = () => {
+        socket.emit("session:expired");
+        socket.disconnect(true);
+      };
+      const remaining = socket.data.expiresAt - Date.now();
+      if (remaining <= 0) return expire();
+      const expiryTimer = setTimeout(expire, remaining);
+      // Revocations in another backend process are detected within 15 seconds.
+      let checking = false;
+      const checkTimer = setInterval(async () => {
+        if (checking || !socket.connected) return;
+        checking = true;
+        try {
+          if (!(await activeLoginSession(socket.request.session))) expire();
+        } catch {
+          socket.disconnect(true);
+        } finally {
+          checking = false;
+        }
+      }, 15000);
+      expiryTimer.unref?.();
+      checkTimer.unref?.();
+      socket.once("disconnect", () => {
+        clearTimeout(expiryTimer);
+        clearInterval(checkTimer);
+      });
+
       if (socket.data.roomId) {
         socket.emit("room:ready");
       } else {
+        const userId = socket.data.userId;
+        await socket.join(`online:${userId}`);
+        if (!socket.connected) return;
+        socket.once("disconnect", () => updateContacts(io, userId));
+        void updateContacts(io, userId);
         socket.emit("user:ready");
       }
     } catch (error) {

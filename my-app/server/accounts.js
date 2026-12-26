@@ -81,6 +81,8 @@ export function registerAccountRoutes(app, io, frontendOrigin) {
         [userId],
       );
 
+      await db.query("DELETE FROM auth_sessions WHERE user_id = $1", [userId]);
+
       const memberships = await db.query(
         `UPDATE memberships
          SET membership_active = FALSE

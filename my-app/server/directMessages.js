@@ -79,9 +79,9 @@ export function registerDirectMessageRoutes(app, io) {
     const search =
       typeof req.query.search === "string" ? req.query.search.trim() : "";
 
-    if (search.length < 2 || search.length > 30) {
+    if (search.length < 1 || search.length > 30) {
       return res.status(400).json({
-        error: "Enter between 2 and 30 characters to search.",
+        error: "Enter between 1 and 30 characters to search.",
       });
     }
 
@@ -160,16 +160,13 @@ export function registerDirectMessageRoutes(app, io) {
       });
     }
 
-    const introMessage =
-      typeof req.body?.intro_message === "string"
-        ? req.body.intro_message.trim()
-        : "";
-
-    if (introMessage.length === 0 || introMessage.length > 2000) {
+    const raw = req.body?.intro_message ?? "";
+    if (typeof raw !== "string" || raw.length > 2000) {
       return res.status(400).json({
-        error: "Write an introductory message between 1 and 2000 characters.",
+        error: "Use up to 2,000 characters for your introduction.",
       });
     }
+    const introMessage = raw.trim();
 
     let db;
     let transactionOpen = false;
@@ -473,24 +470,26 @@ export function registerDirectMessageRoutes(app, io) {
             throw new Error("DM must have memberships for both participants.");
           }
 
-          const senderMembership = membershipsResult.rows.find(
-            (membership) =>
-              String(membership.user_id) === String(invitation.sender_id),
-          );
+          if (invitation.intro_message.trim()) {
+            const senderMembership = membershipsResult.rows.find(
+              (membership) =>
+                String(membership.user_id) === String(invitation.sender_id),
+            );
 
-          await db.query(
-            `INSERT INTO messages (
-               membership_id,
-               content,
-               created_at
-             )
-             VALUES ($1, $2, $3)`,
-            [
-              senderMembership.membership_id,
-              invitation.intro_message,
-              invitation.created_at,
-            ],
-          );
+            await db.query(
+              `INSERT INTO messages (
+                 membership_id,
+                 content,
+                 created_at
+               )
+               VALUES ($1, $2, $3)`,
+              [
+                senderMembership.membership_id,
+                invitation.intro_message,
+                invitation.created_at,
+              ],
+            );
+          }
         }
 
         await db.query(

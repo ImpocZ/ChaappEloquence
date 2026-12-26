@@ -17,6 +17,47 @@ function isValidId(value) {
   );
 }
 
+// A surviving membership keeps history readable. Sending also requires a live
+// recipient. Hold their membership until commit so deletion cannot race a write.
+async function canDeliver(db, userId, roomIds, sourceType = null) {
+  const result = await db.query(
+    `SELECT room.room_id
+     FROM memberships AS mine
+     JOIN rooms AS room ON room.room_id = mine.room_id
+     WHERE mine.user_id = $1 AND mine.membership_active
+       AND room.room_id = ANY($2::bigint[])
+       AND (
+         (room.type = 'general' AND ($3::text IS NULL OR $3 = 'general'))
+         OR (room.type = 'dm' AND EXISTS (
+           SELECT 1
+           FROM memberships AS peer
+           JOIN users AS recipient ON recipient.user_id = peer.user_id
+           WHERE peer.room_id = mine.room_id AND peer.user_id <> mine.user_id
+             AND peer.membership_active AND recipient.deleted_at IS NULL
+           FOR SHARE OF peer
+         ))
+       )
+     FOR SHARE OF mine`,
+    [userId, roomIds, sourceType],
+  );
+  return result.rowCount === roomIds.length;
+}
+
+// Only notify active recipients. No message content goes to the sidebar.
+async function notifyDirectMessages(io, roomIds, senderId) {
+  try {
+    const peers = await pool.query(
+      `SELECT DISTINCT m.user_id FROM memberships m
+       JOIN rooms r ON r.room_id = m.room_id AND r.type = 'dm'
+       WHERE m.room_id = ANY($1::bigint[]) AND m.membership_active AND m.user_id <> $2`,
+      [roomIds, senderId],
+    );
+    for (const peer of peers.rows) io.to(`user:${peer.user_id}`).emit("dm:changed");
+  } catch (error) {
+    console.error("Could not refresh DM indicators:", error.code);
+  }
+}
+
 export function registerMessageRoutes(app, io) {
   app.post("/api/rooms/:roomId/messages", express.json(), async (req, res) => {
     const userId = req.session?.userId;
@@ -79,15 +120,11 @@ export function registerMessageRoutes(app, io) {
           .status(403)
           .json({ error: "An active account and nickname are required." });
       }
-      const permission = await db.query(
-        `SELECT 1 FROM memberships
-         WHERE user_id = $1 AND room_id = $2 AND membership_active = TRUE`,
-        [userId, roomId],
-      );
-      if (!permission.rows.length) {
-        return res
-          .status(403)
-          .json({ error: "Active room membership is required." });
+      if (!(await canDeliver(db, userId, [roomId]))) {
+        return res.status(403).json({
+          code: "ROOM_UNAVAILABLE",
+          error: "This conversation is archived or unavailable.",
+        });
       }
       // Reject missing/deleted reply targets before issuing a spam penalty.
       if (replyToMessageId !== null) {
@@ -216,7 +253,8 @@ export function registerMessageRoutes(app, io) {
       await finalizeSendLimits(db, userId, gif !== null);
       await db.query("COMMIT");
       transactionOpen = false;
-      io.to(`room:${roomId}`).emit("messages:changed");
+      void notifyDirectMessages(io, [roomId], userId);
+      io.to(`room:${roomId}`).emit("messages:changed", { append: true });
 
       return res.status(201).json(result.rows[0]);
     } catch (error) {
@@ -237,6 +275,47 @@ export function registerMessageRoutes(app, io) {
     }
   });
 
+  app.get("/api/rooms/:roomId/messages/search", async (req, res) => {
+    const userId = req.session?.userId;
+    const { roomId } = req.params;
+    const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if (userId == null) return res.status(401).json({ error: "Not signed in." });
+    if (!isValidId(roomId) || !query || query.length > 200) {
+      return res.status(400).json({ error: "Use 1–200 characters to search this conversation." });
+    }
+    try {
+      // Check membership and read matches in the same database snapshot.
+      const result = await pool.query(
+        `SELECT found.*
+         FROM memberships viewer
+         LEFT JOIN LATERAL (
+           SELECT m.message_id, m.created_at, u.username,
+                  substring(m.content FROM greatest(pos.start_at - 35, 1)
+                            FOR char_length($3) + 100) AS excerpt
+           FROM memberships author
+           JOIN users u ON u.user_id = author.user_id
+           JOIN messages m ON m.membership_id = author.membership_id
+           CROSS JOIN LATERAL (SELECT strpos(lower(m.content), lower($3)) AS start_at) pos
+           WHERE author.room_id = viewer.room_id
+             AND m.deleted_at IS NULL AND pos.start_at > 0
+           ORDER BY m.created_at DESC, m.message_id DESC
+           LIMIT 51
+         ) found ON TRUE
+         WHERE viewer.user_id = $1 AND viewer.room_id = $2 AND viewer.membership_active
+         ORDER BY found.created_at DESC, found.message_id DESC`,
+        [userId, roomId, query],
+      );
+      if (!result.rows.length) {
+        return res.status(403).json({ error: "Active room membership is required." });
+      }
+      const hits = result.rows.filter(row => row.message_id != null);
+      return res.json({ items: hits.slice(0, 50), hasMore: hits.length > 50 });
+    } catch (error) {
+      console.error("Message search failed:", error.code);
+      return res.status(500).json({ error: "Could not search this conversation." });
+    }
+  });
+
   app.get("/api/rooms/:roomId/messages", async (req, res) => {
     const userId = req.session?.userId;
 
@@ -250,6 +329,11 @@ export function registerMessageRoutes(app, io) {
       return res.status(400).json({ error: "Invalid room ID." });
     }
 
+    const before = req.query.before ?? null;
+    if (before !== null && !isValidId(before)) {
+      return res.status(400).json({ error: "Invalid history cursor." });
+    }
+    const size = before === null ? 30 : 50;
     try {
       const result = await pool.query(
         `SELECT
@@ -338,17 +422,23 @@ export function registerMessageRoutes(app, io) {
                     LEFT JOIN users AS original_user ON original_user.user_id = original_sender.user_id
                 WHERE
                     sender.room_id = viewer.room_id
+                    AND ($3::bigint IS NULL OR (messages.created_at, messages.message_id) < (
+                      SELECT anchor.created_at, anchor.message_id
+                      FROM messages anchor
+                      JOIN memberships author ON author.membership_id = anchor.membership_id
+                      WHERE anchor.message_id = $3 AND author.room_id = viewer.room_id
+                    ))
                 ORDER BY
                     messages.created_at DESC,
                     messages.message_id DESC
-                LIMIT
-                    50
+                LIMIT $4
             ) AS history ON TRUE
         WHERE
             viewer.user_id = $1
             AND viewer.room_id = $2
-            AND viewer.membership_active = TRUE`,
-        [userId, roomId],
+            AND viewer.membership_active = TRUE
+        ORDER BY history.created_at DESC, history.message_id DESC`,
+        [userId, roomId, before, size + 1],
       );
 
       if (result.rows.length === 0) {
@@ -357,11 +447,9 @@ export function registerMessageRoutes(app, io) {
         });
       }
 
-      const messages = result.rows
-        .filter((row) => row.message_id !== null)
-        .reverse();
-
-      return res.json(messages);
+      const messages = result.rows.filter(row => row.message_id !== null);
+      res.set("X-Has-Older", String(messages.length > size));
+      return res.json(messages.slice(0, size).reverse());
     } catch (error) {
       console.error("Could not load messages:", error.message);
 
@@ -596,6 +684,7 @@ export function registerMessageRoutes(app, io) {
         });
       }
 
+      void notifyDirectMessages(io, [roomId], userId);
       io.to(`room:${roomId}`).emit("messages:changed");
 
       return res.status(204).end();
@@ -669,19 +758,11 @@ export function registerMessageRoutes(app, io) {
             error: "The source message is unavailable for forwarding.",
           });
         }
-        const allowed = await db.query(
-          `SELECT destination.room_id
-           FROM memberships AS member
-           JOIN rooms AS destination ON destination.room_id = member.room_id
-           WHERE member.user_id = $1 AND member.membership_active = TRUE
-             AND destination.room_id = ANY($2::bigint[])
-             AND (destination.type = 'dm' OR (destination.type = 'general' AND $3 = 'general'))`,
-          [userId, destinationIds, source.type],
-        );
-        if (allowed.rows.length !== destinationIds.length) {
-          return res
-            .status(403)
-            .json({ error: "A destination is not allowed." });
+        if (!(await canDeliver(db, userId, destinationIds, source.type))) {
+          return res.status(403).json({
+            code: "ROOM_UNAVAILABLE",
+            error: "A destination is archived or unavailable. Nothing was forwarded.",
+          });
         }
         const denial = await checkSendLimits(db, userId, {
           content: source.content,
@@ -810,8 +891,9 @@ export function registerMessageRoutes(app, io) {
         await finalizeSendLimits(db, userId, source.gif_slug != null);
         await db.query("COMMIT");
         transactionOpen = false;
+        void notifyDirectMessages(io, destinationIds, userId);
         for (const destinationId of destinationIds) {
-          io.to(`room:${destinationId}`).emit("messages:changed");
+          io.to(`room:${destinationId}`).emit("messages:changed", { append: true });
         }
 
         return res.status(201).json({

@@ -1,23 +1,46 @@
 // auth.js
+import { registerSignup } from "./registration.js";
 import express from "express";
+import { createGoogleOAuth } from "./googleOAuth.js";
+import { githubProfile } from "./githubOAuth.js";
+import {
+  createLoginSession,
+  revokeLoginSession,
+  disconnectLogin,
+} from "./loginSessions.js";
 import { pool } from "./db.js";
 import { randomBytes } from "node:crypto";
-import { OAuth2Client } from "google-auth-library";
 
-export function registerAuthRoutes(app, frontendOrigin) {
-  //Secrets with redirecturl for auth - github for now
+export function registerAuthRoutes(app, frontendOrigin, io) {
+  async function finishLogin(req, res, userId, asJson = false) {
+    try {
+      const created = await createLoginSession(req, userId);
+      if (!created) {
+        req.session = null;
+        return res.status(401).send("Your account is no longer available.");
+      }
+      res.once("finish", () => disconnectLogin(io, created.previousHash));
+      if (asJson) return res.status(204).end();
+      return res.redirect(`${frontendOrigin}/chat`);
+    } catch (error) {
+      console.error(
+        "Could not create sign-in session:",
+        error.code ?? error.name,
+      );
+      return res
+        .status(503)
+        .send("Could not start your session. Please try again.");
+    }
+  }
+
+  const signInOrRegister = registerSignup(app, frontendOrigin, finishLogin);
   const client_id = process.env.GITHUB_CLIENT_ID;
   const client_secret = process.env.GITHUB_CLIENT_SECRET;
   const redirect_uri =
     process.env.GITHUB_CALLBACK_URL ?? "http://localhost:3001/callback";
 
-  const googleClient = new OAuth2Client({
-    clientId: process.env.GOOGLE_CLIENT_ID,
-    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    redirectUri: process.env.GOOGLE_CALLBACK_URL,
-  });
+  const google = createGoogleOAuth();
 
-  //seperate linking route for google auth to link accounts to existing user
   app.post("/auth/google/link", async (req, res) => {
     if (req.get("origin") !== new URL(frontendOrigin).origin) {
       return res.status(403).send("Invalid linking request.");
@@ -48,31 +71,16 @@ export function registerAuthRoutes(app, frontendOrigin) {
         return res.status(401).send("Your session is no longer valid.");
       }
 
-      if (
-        !process.env.GOOGLE_CLIENT_ID ||
-        !process.env.GOOGLE_CLIENT_SECRET ||
-        !process.env.GOOGLE_CALLBACK_URL
-      ) {
+      if (!google) {
         return res.status(503).send("Google linking is not configured.");
       }
 
-      const state = randomBytes(32).toString("hex");
-      const nonce = randomBytes(32).toString("hex");
-
+      const { attempt, url } = google.start();
       req.session.googleAuth = {
-        state,
-        nonce,
-        expiresAt: Date.now() + 5 * 60 * 1000,
+        ...attempt,
         mode: "link",
         linkUserId: String(userId),
       };
-
-      const url = googleClient.generateAuthUrl({
-        scope: ["openid", "profile"],
-        state,
-        nonce,
-        prompt: "select_account",
-      });
 
       return res.redirect(303, url);
     } catch {
@@ -82,31 +90,13 @@ export function registerAuthRoutes(app, frontendOrigin) {
   });
 
   app.get("/auth/google", (req, res) => {
-    if (
-      !process.env.GOOGLE_CLIENT_ID ||
-      !process.env.GOOGLE_CLIENT_SECRET ||
-      !process.env.GOOGLE_CALLBACK_URL
-    ) {
+    if (!google) {
       return res.status(503).send("Google sign-in is not configured.");
     }
 
-    const state = randomBytes(32).toString("hex");
-    const nonce = randomBytes(32).toString("hex");
-
-    req.session.googleAuth = {
-      state,
-      nonce,
-      expiresAt: Date.now() + 5 * 60 * 1000,
-    };
-
-    const url = googleClient.generateAuthUrl({
-      scope: ["openid", "profile"],
-      state,
-      nonce,
-      prompt: "select_account",
-    });
-
-    res.redirect(url);
+    const { attempt, url } = google.start();
+    req.session.googleAuth = attempt;
+    return res.redirect(url);
   });
 
   app.post("/auth/github/link", async (req, res) => {
@@ -169,6 +159,9 @@ export function registerAuthRoutes(app, frontendOrigin) {
   });
 
   app.get("/auth/github", (req, res) => {
+    if (!client_id || !client_secret || !redirect_uri) {
+      return res.status(503).send("GitHub sign-in is not configured.");
+    }
     const state = randomBytes(32).toString("hex");
 
     req.session.githubAuth = {
@@ -218,28 +211,21 @@ export function registerAuthRoutes(app, frontendOrigin) {
       return res.status(400).send("GitHub did not return a sign-in code.");
     }
 
-    // Trade code for token
-    const tokenRes = await fetch(
-      "https://github.com/login/oauth/access_token",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({ client_id, client_secret, code, redirect_uri }),
-      },
-    );
-    const { access_token } = await tokenRes.json();
-
-    // Get the user
-    const userRes = await fetch("https://api.github.com/user", {
-      headers: { Authorization: `token ${access_token}` },
-    });
-    const user = await userRes.json();
-
-    if (!userRes.ok || user.id == null) {
-      return res.status(502).send("Could not load your GitHub profile.");
+    let user;
+    try {
+      user = await githubProfile({
+        clientId: client_id,
+        clientSecret: client_secret,
+        redirectUri: redirect_uri,
+        code,
+      });
+    } catch (error) {
+      console.error("Could not verify GitHub sign-in:", error.name);
+      return res
+        .status(502)
+        .send(
+          "Could not verify your GitHub account. Please try signing in again.",
+        );
     }
 
     const githubId = String(user.id);
@@ -347,67 +333,7 @@ export function registerAuthRoutes(app, frontendOrigin) {
           .send("Could not link your GitHub account. Please try again.");
       }
     }
-    let userId;
-
-    try {
-      const db = await pool.connect();
-
-      try {
-        await db.query("BEGIN");
-
-        const accountResult = await db.query(
-          `SELECT user_id
-          FROM auth_accounts
-          WHERE provider = 'github' AND provider_user_id = $1`,
-          [githubId],
-        );
-
-        if (accountResult.rows.length > 0) {
-          userId = accountResult.rows[0].user_id;
-        } else {
-          const userResult = await db.query(
-            `INSERT INTO users (avatar_url)
-            VALUES ($1)
-            RETURNING user_id`,
-            [user.avatar_url],
-          );
-
-          userId = userResult.rows[0].user_id;
-
-          await db.query(
-            `INSERT INTO auth_accounts (user_id, provider, provider_user_id)
-            VALUES ($1, 'github', $2)`,
-            [userId, githubId],
-          );
-        }
-
-        await db.query(
-          `INSERT INTO memberships (user_id, room_id)
-          SELECT $1, room_id
-          FROM rooms
-          WHERE type = 'general'
-          ON CONFLICT (user_id, room_id) DO NOTHING`,
-          [userId],
-        );
-
-        await db.query("COMMIT");
-      } catch (error) {
-        await db.query("ROLLBACK");
-        throw error;
-      } finally {
-        db.release();
-      }
-    } catch (error) {
-      console.error("Could not save GitHub sign-in:", error.message);
-      return res
-        .status(500)
-        .send("Could not complete sign-in. Please try again.");
-    }
-
-    req.session.userId = userId;
-    console.log("Signed in as app user:", userId);
-    // Store in session
-    res.redirect(`${frontendOrigin}/chat`);
+    return signInOrRegister(req, res, "github", githubId, user.avatar_url);
   });
 
   app.get("/auth/google/callback", async (req, res) => {
@@ -441,30 +367,13 @@ export function registerAuthRoutes(app, frontendOrigin) {
       return res.status(400).send("Google did not return a sign-in code.");
     }
 
+    if (!google) {
+      return res.status(503).send("Google sign-in is not configured.");
+    }
+
     let profile;
-
     try {
-      const { tokens } = await googleClient.getToken(code);
-
-      if (!tokens.id_token) {
-        throw new Error("Missing Google identity token.");
-      }
-
-      const ticket = await googleClient.verifyIdToken({
-        idToken: tokens.id_token,
-        audience: process.env.GOOGLE_CLIENT_ID,
-      });
-
-      profile = ticket.getPayload();
-
-      if (
-        !profile ||
-        typeof profile.sub !== "string" ||
-        !profile.sub ||
-        profile.nonce !== attempt.nonce
-      ) {
-        throw new Error("Invalid Google identity.");
-      }
+      profile = await google.getProfile(code, attempt.nonce);
     } catch {
       console.error("Could not verify Google sign-in.");
 
@@ -581,84 +490,30 @@ export function registerAuthRoutes(app, frontendOrigin) {
       }
     }
 
-    let userId;
-
-    try {
-      const db = await pool.connect();
-
-      try {
-        await db.query("BEGIN");
-
-        const accountResult = await db.query(
-          `SELECT user_id
-         FROM auth_accounts
-         WHERE provider = 'google'
-           AND provider_user_id = $1`,
-          [profile.sub],
-        );
-
-        if (accountResult.rows.length > 0) {
-          userId = accountResult.rows[0].user_id;
-        } else {
-          const userResult = await db.query(
-            `INSERT INTO users (avatar_url)
-           VALUES ($1)
-           RETURNING user_id`,
-            [typeof profile.picture === "string" ? profile.picture : null],
-          );
-
-          userId = userResult.rows[0].user_id;
-
-          await db.query(
-            `INSERT INTO auth_accounts (
-             user_id,
-             provider,
-             provider_user_id
-           )
-           VALUES ($1, 'google', $2)`,
-            [userId, profile.sub],
-          );
-        }
-
-        await db.query(
-          `INSERT INTO memberships (user_id, room_id)
-         SELECT $1, room_id
-         FROM rooms
-         WHERE type = 'general'
-         ON CONFLICT (user_id, room_id) DO NOTHING`,
-          [userId],
-        );
-
-        await db.query("COMMIT");
-      } catch (error) {
-        await db.query("ROLLBACK");
-        throw error;
-      } finally {
-        db.release();
-      }
-    } catch (error) {
-      console.error("Could not save Google sign-in:", error.code);
-
-      if (error.code === "23505") {
-        return res
-          .status(409)
-          .send(
-            "Another sign-in completed at the same time. Please sign in again.",
-          );
-      }
-
-      return res
-        .status(500)
-        .send("Could not complete sign-in. Please try again.");
-    }
-
-    req.session = { userId };
-    return res.redirect(`${frontendOrigin}/chat`);
+    return signInOrRegister(req, res, "google", profile.sub, profile.picture);
   });
 
-  app.post("/api/logout", (req, res) => {
-    req.session = null;
-    res.status(204).end();
+  app.post("/api/logout", async (req, res) => {
+    // Use browser Fetch Metadata when available, otherwise verify Origin.
+    const site = req.get("sec-fetch-site");
+    const allowed = site == null
+      ? req.get("origin") === new URL(frontendOrigin).origin
+      : site === "same-origin";
+    if (!allowed) {
+      return res.status(403).json({ error: "Invalid logout request." });
+    }
+
+    try {
+      const hash = await revokeLoginSession(req.session);
+      req.session = null;
+      res.once("finish", () => disconnectLogin(io, hash));
+      return res.status(204).end();
+    } catch (error) {
+      console.error("Could not revoke session:", error.code ?? error.name);
+      return res
+        .status(503)
+        .json({ error: "Could not log out. Please try again." });
+    }
   });
 
   app.get("/api/me", async (req, res) => {
@@ -695,6 +550,7 @@ export function registerAuthRoutes(app, frontendOrigin) {
         username: profile.username,
         avatar: profile.avatar_url,
         linkedProviders: profile.linked_providers,
+        loginMarker: res.locals.loginMarker,
       });
     } catch (error) {
       console.error("Could not load chat profile:", error.message);

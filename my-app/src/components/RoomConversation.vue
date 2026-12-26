@@ -1,6 +1,9 @@
 <script setup>
+import { apiFetch, bindLogin, loginMarker } from "../composables/tabLogin";
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { io } from "socket.io-client";
+import { useSpeechToText } from "../composables/useSpeechToText.js";
+import MessageSearch from "./MessageSearch.vue";
 import GifPicker from "./GifPicker.vue";
 import ChatIcon from "./ChatIcon.vue";
 import MessageActionsSheet from "./MessageActionsSheet.vue";
@@ -9,11 +12,27 @@ const props = defineProps({
   roomId: { type: String, required: true },
   title: { type: String, required: true },
   currentUsername: { type: String, required: true },
+  archived: Boolean,
   roomType: { type: String, required: true },
   dmUsernames: { type: Array, default: () => [] },
 });
 
-const emit = defineEmits(["dm-request", "forward-request"]);
+const emit = defineEmits(["dm-request", "forward-request", "room-unavailable"]);
+
+const searching = ref(false);
+
+function toggleSearch() {
+  searching.value = !searching.value;
+  openMenuId.value = null;
+}
+
+async function jumpFromSearch(id) {
+  searching.value = false;
+  await nextTick();
+  await jumpToMessage(id);
+}
+
+defineExpose({ toggleSearch });
 
 const messages = ref([]);
 const loading = ref(true);
@@ -38,11 +57,51 @@ const messageToDelete = ref(null);
 const messageActionsSheet = ref(null);
 const atLatest = ref(true);
 
+const draftLimit = 2000;
+const {
+  speechSupported,
+  dictating,
+  speechStatus,
+  speechError,
+  toggleSpeech,
+  cancelSpeech,
+} = useSpeechToText(draft, draftLimit, () => draftInput.value?.form);
+
+watch(error, (message) => {
+  if (message) cancelSpeech();
+});
+
+watch(() => props.archived, (archived) => {
+  if (!archived) return;
+  cancelSpeech();
+  gifDialog.value?.close();
+  gifPickerOpen.value = false;
+  replyingTo.value = null;
+  selectedGif.value = null;
+  openMenuId.value = null;
+});
+
+const today = ref(new Date().toDateString());
+const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const calendar = new Intl.DateTimeFormat("en-GB", {
+  day: "2-digit", month: "2-digit", year: "numeric",
+});
+let midnightTimer;
+
+function refreshToday() {
+  clearTimeout(midnightTimer);
+  const now = new Date();
+  today.value = now.toDateString();
+  const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  midnightTimer = setTimeout(refreshToday, nextDay - now);
+}
+
 function formatTime(value) {
-  return new Date(value).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const date = new Date(value);
+  const time = clock.format(date);
+  return date.toDateString() === today.value
+    ? time
+    : `${calendar.format(date)} · ${time}`;
 }
 
 function formatDate(value) {
@@ -95,74 +154,158 @@ function isAtBottom() {
   return distanceFromBottom <= 40;
 }
 
+const olderLoading = ref(false);
+const olderError = ref("");
+const hasOlder = ref(false);
+let historyVersion = 0;
+let refreshVersion = 0;
+let lastRead = null;
+let marking = false;
+let readTimer;
+
+// A tab parked on an old reply or hidden behind the mobile picker is not reading.
+async function markVisible() {
+  const list = messageList.value;
+  const id = messages.value.at(-1)?.message_id;
+  if (props.roomType !== "dm" || props.archived || !id || id === lastRead ||
+      marking || loading.value || contextMessageId.value || jumping.value ||
+      document.hidden || !document.hasFocus() || !list?.clientHeight ||
+      !isAtBottom() || document.querySelector("dialog[open]")) return;
+  marking = true;
+  try {
+    const response = await apiFetch(`/api/rooms/${props.roomId}/read`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message_id: String(id) }),
+    });
+    if (response.ok) lastRead = id;
+  } catch {
+    // Keep the indicator until the next successful read.
+  } finally {
+    marking = false;
+    if (messageList.value && lastRead === id && id !== messages.value.at(-1)?.message_id) queueRead();
+  }
+}
+
+function queueRead() {
+  clearTimeout(readTimer);
+  readTimer = setTimeout(markVisible, 150);
+}
+
 function updateScrollState() {
   atLatest.value = isAtBottom();
+  if (atLatest.value) queueRead();
+}
+
+function onScroll() {
+  updateScrollState();
+  if (messageList.value?.scrollTop <= 8 && !atLatest.value) loadOlder();
 }
 
 async function scrollToBottom() {
   await nextTick();
-
   const list = messageList.value;
   if (!list) return;
-
   list.scrollTop = list.scrollHeight;
   updateScrollState();
 }
 
-async function loadMessages() {
-  error.value = "";
+async function fetchPage(before = null, context = null) {
+  const suffix = context ? `/${context}/context` : before ? `?before=${before}` : "";
+  const response = await apiFetch(`/api/rooms/${props.roomId}/messages${suffix}`);
+  if (!response.ok) throw new Error("Could not load messages.");
+  return {
+    items: await response.json(),
+    older: Boolean(context) || response.headers.get("X-Has-Older") === "true",
+  };
+}
 
+async function loadOlder() {
+  const cursor = messages.value[0]?.message_id;
+  if (!cursor || !hasOlder.value || olderLoading.value || jumping.value) return;
+  const version = historyVersion;
+  olderLoading.value = true;
+  olderError.value = "";
   try {
-    const url = contextMessageId.value
-      ? `/api/rooms/${props.roomId}/messages/${contextMessageId.value}/context`
-      : `/api/rooms/${props.roomId}/messages`;
+    const page = await fetchPage(cursor);
+    const list = messageList.value;
+    if (!list || version !== historyVersion || messages.value[0]?.message_id !== cursor) return;
+    const previousTop = list.scrollTop;
+    const previousHeight = list.scrollHeight;
+    hasOlder.value = page.older;
+    messages.value = [...page.items, ...messages.value];
+    await nextTick();
+    if (version === historyVersion) list.scrollTop = previousTop + list.scrollHeight - previousHeight;
+  } catch {
+    if (version === historyVersion) olderError.value = "Could not load older messages.";
+  } finally {
+    if (version === historyVersion) olderLoading.value = false;
+  }
+}
 
-    const response = await fetch(url, {
-      credentials: "include",
-    });
+function resetHistory() {
+  historyVersion++;
+  refreshVersion++;
+  olderLoading.value = false;
+  olderError.value = "";
+  hasOlder.value = false;
+}
 
-    if (response.status === 401) {
-      error.value = "Your session expired. Sign in again to load messages.";
-      return;
+async function loadMessages({ append = false, reset = false } = {}) {
+  if (reset) resetHistory();
+  if (append && contextMessageId.value) return;
+  const version = ++refreshVersion;
+  error.value = "";
+  try {
+    const context = contextMessageId.value;
+    let page = await fetchPage(null, context);
+    if (version !== refreshVersion) return;
+    let incoming = page.items;
+    // Keep the already loaded prefix on an append. On deletion or reconnect,
+    // revalidate loaded pages too, including reply previews and GIFs.
+    if (!reset && messages.value.length && incoming.length) {
+      const first = messages.value[0].message_id;
+      const previous = new Set(messages.value.map(m => m.message_id));
+      while (page.older && (append
+        ? !previous.has(incoming[0].message_id)
+        : !incoming.some(m => m.message_id === first))) {
+        page = await fetchPage(incoming[0].message_id);
+        if (version !== refreshVersion) return;
+        if (!page.items.length) break;
+        incoming = [...page.items, ...incoming];
+      }
+      const start = messages.value.findIndex(m => m.message_id === incoming[0].message_id);
+      if (start > 0) {
+        incoming = [...messages.value.slice(0, start), ...incoming];
+        page.older = hasOlder.value;
+      } else {
+        const trim = incoming.findIndex(m => m.message_id === messages.value[0]?.message_id);
+        if (trim > 0) {
+          incoming = incoming.slice(trim);
+          page.older = true;
+        }
+      }
     }
-
-    if (response.status === 403) {
-      error.value = "You do not have access to this room.";
-      return;
-    }
-
-    if (!response.ok) {
-      throw new Error(`Message request failed (${response.status})`);
-    }
-
-    const incomingMessages = await response.json();
-
-    const followLatest = !contextMessageId.value && isAtBottom();
-
-    messages.value = incomingMessages;
+    const followLatest = !context && (loading.value || reset || isAtBottom());
+    messages.value = incoming;
+    hasOlder.value = page.older;
     loading.value = false;
-
-    if (followLatest) {
-      await scrollToBottom();
-    }
-
+    if (followLatest) await scrollToBottom();
     if (replyingTo.value) {
-      const original = messages.value.find(
-        (message) => message.message_id === replyingTo.value.message_id,
-      );
-
+      const original = messages.value.find(m => m.message_id === replyingTo.value.message_id);
       if (original && !canUseMessage(original)) {
         replyingTo.value = null;
         sendError.value = "That message is no longer available for replies.";
       }
     }
-  } catch (err) {
-    console.error("Could not load messages:", err);
-    error.value = "Could not load messages. Try refreshing.";
+  } catch {
+    if (version === refreshVersion) error.value = "Could not load messages. Try refreshing.";
   } finally {
-    loading.value = false;
-    await nextTick();
-    updateScrollState();
+    if (version === refreshVersion) {
+      loading.value = false;
+      await nextTick();
+      updateScrollState();
+    }
   }
 }
 
@@ -265,7 +408,6 @@ async function selectGif(gif) {
   draftInput.value?.focus({ preventScroll: true });
 }
 
-// Changed to a dialogue to avoid problems with prompt() and confirm()
 function deleteMessage(message) {
   if (!message.is_own || message.deleted_at || deleting.value) return;
   if (!deleteDialog.value || deleteDialog.value.open) return;
@@ -284,7 +426,7 @@ async function confirmDeleteMessage() {
   deleteError.value = "";
 
   try {
-    const response = await fetch(
+    const response = await apiFetch(
       `/api/rooms/${props.roomId}/messages/${message.message_id}`,
       {
         method: "DELETE",
@@ -307,7 +449,7 @@ async function confirmDeleteMessage() {
 }
 
 async function selectReply(message) {
-  if (!canUseMessage(message) || sending.value) return;
+  if (props.archived || !canUseMessage(message) || sending.value) return;
 
   replyingTo.value = {
     message_id: message.message_id,
@@ -324,16 +466,18 @@ async function selectReply(message) {
 }
 
 async function sendMessage() {
+  if (props.archived) return;
   const content = draft.value.trim();
 
-  if ((!content && !selectedGif.value) || sending.value) return;
+  if (dictating.value || sending.value || (!content && !selectedGif.value)) return;
+  speechError.value = "";
 
   sending.value = true;
   sendError.value = "";
   openMenuId.value = null;
 
   try {
-    const response = await fetch(`/api/rooms/${props.roomId}/messages`, {
+    const response = await apiFetch(`/api/rooms/${props.roomId}/messages`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -346,6 +490,7 @@ async function sendMessage() {
 
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
+      if (data.code === "ROOM_UNAVAILABLE") emit("room-unavailable");
       sendError.value = data.error || "Could not send your message.";
       return;
     }
@@ -353,10 +498,10 @@ async function sendMessage() {
     draft.value = "";
     selectedGif.value = null;
     replyingTo.value = null;
+    const wasInHistory = Boolean(contextMessageId.value);
     contextMessageId.value = null;
     jumpError.value = "";
-
-    await loadMessages();
+    await loadMessages({ append: true, reset: wasInHistory });
   } catch {
     sendError.value =
       "Could not confirm the send. Check the room before retrying.";
@@ -380,7 +525,7 @@ async function jumpToMessage(messageId) {
   openMenuId.value = null;
 
   try {
-    const response = await fetch(
+    const response = await apiFetch(
       `/api/rooms/${props.roomId}/messages/${messageId}/context`,
       { credentials: "include" },
     );
@@ -401,6 +546,8 @@ async function jumpToMessage(messageId) {
       return;
     }
 
+    resetHistory();
+    hasOlder.value = true;
     contextMessageId.value = messageId;
     messages.value = history;
 
@@ -435,7 +582,7 @@ async function returnToLatest() {
   contextMessageId.value = null;
   jumpError.value = "";
 
-  await loadMessages();
+  await loadMessages({ reset: true });
 
   if (!error.value && contextMessageId.value === null) {
     await scrollToBottom();
@@ -446,13 +593,19 @@ let socket;
 let listResizeObserver;
 
 onMounted(() => {
+  refreshToday();
+  window.addEventListener("focus", queueRead);
+  document.addEventListener("visibilitychange", queueRead);
+  document.addEventListener("close", queueRead, true);
+  document.addEventListener("visibilitychange", refreshToday);
   loadMessages();
 
   socket = io({
     withCredentials: true,
-    auth: { roomId: props.roomId },
+    auth: { loginMarker: loginMarker.value, roomId: props.roomId },
   });
 
+  bindLogin(socket);
   socket.on("room:ready", loadMessages);
   socket.on("messages:changed", loadMessages);
 
@@ -473,6 +626,13 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  resetHistory();
+  clearTimeout(readTimer);
+  window.removeEventListener("focus", queueRead);
+  document.removeEventListener("visibilitychange", queueRead);
+  document.removeEventListener("close", queueRead, true);
+  clearTimeout(midnightTimer);
+  document.removeEventListener("visibilitychange", refreshToday);
   window.removeEventListener("resize", resizeDraft);
   window.visualViewport?.removeEventListener("resize", resizeDraft);
   listResizeObserver?.disconnect();
@@ -483,7 +643,7 @@ onUnmounted(() => {
 <template>
   <section
     class="flex h-full min-h-0 min-w-0 flex-col"
-    @keydown.esc="openMenuId = null"
+    @keydown.esc="openMenuId = null; cancelSpeech()"
   >
     <header
       class="hidden min-h-20 shrink-0 items-center gap-2 border-b border-[var(--line)] px-5 py-4 lg:flex"
@@ -502,7 +662,13 @@ onUnmounted(() => {
           }}
         </p>
       </div>
+      <button type="button" class="icon-button ml-auto" aria-label="Search messages"
+        :aria-expanded="searching" @click="toggleSearch">
+        <ChatIcon name="search" />
+      </button>
     </header>
+    <MessageSearch v-if="searching" :room-id="props.roomId" :title="props.title"
+      @close="searching = false" @jump="jumpFromSearch" />
     <p
       v-if="deleteError || jumpError"
       role="alert"
@@ -519,12 +685,26 @@ onUnmounted(() => {
     <p v-else-if="!messages.length" class="p-5 text-sm text-[var(--muted)]">
       No messages yet. Start the conversation.
     </p>
+    <button
+      v-if="!loading && !error && (contextMessageId || !atLatest)"
+      type="button"
+      class="flex min-h-8 w-full shrink-0 items-center justify-center gap-2 rounded-none border-y border-[var(--line)] bg-[var(--selected)] px-3 py-1 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--hover)] disabled:opacity-50 sm:min-h-10 sm:text-sm"
+      :disabled="jumping"
+      @click="returnToLatest"
+    >
+      <ChatIcon name="chevron" class="!h-4 !w-4" />
+      Back to latest messages
+    </button>
+    <p v-if="olderLoading" role="status" class="sr-only">Loading older messages…</p>
+    <button v-if="olderError" type="button" class="chat-button text-xs" @click="loadOlder">
+      {{ olderError }} Retry
+    </button>
     <div class="relative flex min-h-0 flex-1 flex-col">
       <ul
         v-show="!loading && !error"
         ref="messageList"
         aria-label="Messages"
-        @scroll.passive="updateScrollState"
+        @scroll.passive="onScroll"
         class="chat-scroll min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 sm:p-4"
       >
         <li
@@ -593,6 +773,7 @@ onUnmounted(() => {
             </div>
             <div v-if="canUseMessage(message)" class="flex shrink-0 items-end">
               <button
+                v-if="!props.archived"
                 type="button"
                 class="icon-button hidden !h-8 !w-8 opacity-0 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 xl:inline-flex"
                 aria-label="Reply"
@@ -637,6 +818,7 @@ onUnmounted(() => {
             class="my-3 hidden w-fit max-w-full flex-wrap gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] p-1 sm:ml-auto sm:flex"
           >
             <button
+              v-if="!props.archived"
               type="button"
               class="chat-button w-full border-transparent sm:w-auto"
               :disabled="sending"
@@ -739,20 +921,17 @@ onUnmounted(() => {
           </div>
         </li>
       </ul>
-      <button
-        v-if="!loading && !error && (contextMessageId || !atLatest)"
-        type="button"
-        class="absolute bottom-3 left-1/2 z-10 inline-flex max-w-[calc(100%_-_1.5rem)] -translate-x-1/2 items-center justify-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-sm font-semibold text-[var(--accent)] shadow-lg hover:bg-[var(--hover)] disabled:opacity-50"
-        :disabled="jumping"
-        @click="returnToLatest"
-      >
-        <ChatIcon name="chevron" class="!h-4 !w-4" />
-        Back to latest messages
-      </button>
     </div>
 
+    <p
+      v-if="props.archived"
+      role="status"
+      class="shrink-0 border-t border-[var(--line)] bg-[var(--panel)] px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-sm font-medium text-[var(--muted)]"
+    >
+      Archived conversation
+    </p>
     <form
-      v-if="!loading && !error"
+      v-else-if="!loading && !error"
       class="message-composer shrink-0 border-t border-[var(--line)] bg-[var(--surface)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4"
       @submit.prevent="sendMessage"
     >
@@ -821,16 +1000,17 @@ onUnmounted(() => {
           v-model="draft"
           rows="1"
           :disabled="sending"
-          maxlength="2000"
+          :maxlength="draftLimit"
           :placeholder="`Message ${props.roomType === 'general' ? '#' : ''}${props.title}`"
           autocomplete="off"
           class="min-w-0 flex-1 resize-none overflow-y-hidden whitespace-pre-wrap break-words border-0 bg-transparent px-0 py-2 text-base leading-6 outline-none placeholder:text-[var(--muted)] sm:text-sm"
+          @input="speechError = ''"
           @keydown="handleDraftKeydown"
         ></textarea>
         <button
           type="button"
           class="chat-button !min-h-9 shrink-0 !px-2 !py-1 text-xs font-bold"
-          :disabled="sending"
+          :disabled="sending || dictating"
           aria-label="Choose a GIF"
           aria-haspopup="dialog"
           @click="openGifPicker"
@@ -838,9 +1018,25 @@ onUnmounted(() => {
           GIF
         </button>
         <button
+          v-if="speechSupported"
+          type="button"
+          class="icon-button group"
+          :class="{ 'bg-red-500/15 text-[var(--danger)]': dictating }"
+          :disabled="sending || (!dictating && draft.length >= draftLimit)"
+          aria-label="Speech-to-text"
+          :aria-pressed="dictating"
+          @click="toggleSpeech"
+        >
+          <ChatIcon name="microphone" />
+          <span
+            aria-hidden="true"
+            class="pointer-events-none absolute z-20 hidden -translate-y-[2.7rem] whitespace-nowrap rounded-md border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-lg group-hover:block group-focus-visible:block"
+          >Speech-to-text</span>
+        </button>
+        <button
           type="submit"
           class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-indigo-500 text-white hover:bg-indigo-400 disabled:opacity-40"
-          :disabled="sending || (!draft.trim() && !selectedGif)"
+          :disabled="dictating || sending || (!draft.trim() && !selectedGif)"
           :aria-label="sending ? 'Sending message' : 'Send message'"
         >
           <ChatIcon name="send" />
@@ -854,7 +1050,11 @@ onUnmounted(() => {
             : 'text-[var(--muted)]'
         "
       >
-        {{ draft.length }} / 2000
+        <span role="status" class="float-left text-[var(--accent)]">{{ speechStatus }}</span>
+        {{ draft.length }} / {{ draftLimit }}
+      </p>
+      <p v-if="speechError" role="alert" class="mt-1 text-xs text-[var(--danger)]">
+        {{ speechError }}
       </p>
       <p
         v-if="sendError"
@@ -871,11 +1071,11 @@ onUnmounted(() => {
     </form>
     <dialog
       ref="gifDialog"
-      class="keyboard-dialog chat-dialog !max-w-lg"
+      class="keyboard-dialog chat-dialog gif-dialog !max-w-lg"
       aria-labelledby="gif-picker-title"
       @close="gifPickerOpen = false"
     >
-      <header class="mb-4 flex items-center justify-between gap-3">
+      <header class="mb-2 flex items-center justify-between gap-3 sm:mb-4">
         <h2 id="gif-picker-title" class="font-semibold">Choose a GIF</h2>
         <button
           type="button"
@@ -944,6 +1144,7 @@ onUnmounted(() => {
     <MessageActionsSheet
       ref="messageActionsSheet"
       :messages="messages"
+      :archived="props.archived"
       :can-use-message="canUseMessage"
       :can-contact="canContact"
       :dm-action-label="dmActionLabel"

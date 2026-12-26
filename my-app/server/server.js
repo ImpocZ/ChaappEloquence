@@ -1,6 +1,12 @@
 // Main handler
 import "dotenv/config";
 import express from "express";
+import {
+  activeLoginSession,
+  loginMarker,
+  requireTabLogin,
+  SESSION_MAX_AGE,
+} from "./loginSessions.js";
 import session from "cookie-session";
 import cors from "cors";
 import { createServer } from "node:http";
@@ -15,6 +21,7 @@ import { registerGifRoutes } from "./gifs.js";
 import { registerAccountRoutes } from "./accounts.js";
 
 const app = express();
+
 const port = Number(process.env.PORT ?? 3001);
 const frontendOrigin = process.env.FRONTEND_ORIGIN ?? "http://localhost:5173";
 
@@ -22,7 +29,7 @@ const sessionMiddleware = session({
   name: "auth",
   keys: [process.env.SECRET_KEY1, process.env.SECRET_KEY2],
   httpOnly: true,
-  maxAge: 60 * 60 * 1000,
+  maxAge: SESSION_MAX_AGE,
 });
 
 app.use(sessionMiddleware);
@@ -34,16 +41,15 @@ app.use(async (req, res, next) => {
   if (userId == null) return next();
 
   try {
-    const result = await pool.query(
-      `SELECT 1
-       FROM users
-       WHERE user_id = $1
-         AND deleted_at IS NULL`,
-      [userId],
-    );
-
-    if (result.rows.length === 0) {
+    const session = await activeLoginSession(req.session);
+    if (session) {
+      res.locals.loginMarker = loginMarker(session);
+    } else if (req.path.startsWith("/api/")) {
+      // A late response from an old tab must not overwrite the new cookie.
+      return res.status(401).json({ error: "Please sign in again." });
+    } else {
       delete req.session.userId;
+      delete req.session.sessionToken;
     }
 
     return next();
@@ -56,13 +62,25 @@ app.use(async (req, res, next) => {
   }
 });
 
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  // Only the profile bootstrap can discover the current login.
+  if (req.method === "GET" && req.path === "/me") return next();
+  return requireTabLogin(req, res, next);
+});
+app.post(
+  ["/auth/google/link", "/auth/github/link"],
+  express.urlencoded({ extended: false, limit: "1kb" }),
+  requireTabLogin,
+);
+
 const httpServer = createServer(app);
 const io = setupRealtime(httpServer, sessionMiddleware, frontendOrigin);
 
 registerAccountRoutes(app, io, frontendOrigin);
 registerGifRoutes(app);
-registerAuthRoutes(app, frontendOrigin);
-registerRoomRoutes(app);
+registerAuthRoutes(app, frontendOrigin, io);
+registerRoomRoutes(app, io);
 registerMessageRoutes(app, io);
 registerDirectMessageRoutes(app, io);
 
@@ -73,7 +91,7 @@ const frontendIndex = fileURLToPath(
 
 app.use(express.static(frontendDirectory));
 
-app.get(["/", "/chat"], (req, res) => {
+app.get(["/", "/chat", "/terms", "/privacy", "/join", "/about", "/support"], (req, res) => {
   res.sendFile(frontendIndex);
 });
 
