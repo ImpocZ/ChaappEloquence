@@ -2,15 +2,19 @@
 import 'dotenv/config';
 import { readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { pool } from './db.js';
+import { existsSync } from 'node:fs';
+import { pool, assertDatabaseRole } from './db.js';
 
-const directory = new URL('../database/', import.meta.url);
+const packaged = new URL('../database/', import.meta.url);
+const directory = existsSync(packaged) ? packaged : new URL('../migrations/', import.meta.url);
 const adoptExisting = process.argv.includes('--adopt-existing');
 
 async function setupDatabase() {
   const filenames = (await readdir(directory))
     .filter(name => name.endsWith('.sql'))
     .sort();
+
+  if (directory !== packaged) filenames.unshift('00_initial.sql');
 
   if (filenames.length === 0) {
     throw new Error('No packaged migrations found.');
@@ -19,7 +23,10 @@ async function setupDatabase() {
   const migrations = [];
 
   for (const name of filenames) {
-    const sql = await readFile(new URL(name, directory), 'utf8');
+    const source = directory !== packaged && name === '00_initial.sql'
+      ? new URL('../ChattingApp.sql', import.meta.url)
+      : new URL(name, directory);
+    const sql = await readFile(source, 'utf8');
 
     migrations.push({
       name,
@@ -31,6 +38,7 @@ async function setupDatabase() {
   const db = await pool.connect();
 
   try {
+    await assertDatabaseRole(db, 'eloquence_migrator');
     await db.query('BEGIN');
     await db.query('SELECT pg_advisory_xact_lock(734201)');
 
@@ -145,6 +153,32 @@ async function setupDatabase() {
       CROSS JOIN rooms
       WHERE rooms.type = 'general'
       ON CONFLICT (user_id, room_id) DO NOTHING
+    `);
+
+    // Grant access only to the objects needed by the running application.
+    // Future tables and the migration ledger stay private by default.
+    await db.query(`
+      REVOKE ALL ON schema_migrations, users, rooms, memberships, messages,
+        dm_invitations, auth_accounts, auth_sessions, message_attachments,
+        terms_acceptances, request_limits, user_send_limits, send_rate_events
+        FROM PUBLIC, eloquence_runtime;
+      GRANT SELECT, INSERT (avatar_url) ON users TO eloquence_runtime;
+      GRANT SELECT, INSERT (type) ON rooms TO eloquence_runtime;
+      GRANT SELECT, INSERT ON memberships, messages, dm_invitations TO eloquence_runtime;
+      GRANT UPDATE (username, avatar_url, deleted_at) ON users TO eloquence_runtime;
+      GRANT UPDATE (membership_active, last_read_message_id) ON memberships TO eloquence_runtime;
+      GRANT UPDATE (content, deleted_at) ON messages TO eloquence_runtime;
+      GRANT UPDATE (status, responded_at, intro_message) ON dm_invitations TO eloquence_runtime;
+      GRANT SELECT, INSERT, DELETE ON message_attachments TO eloquence_runtime;
+      GRANT SELECT, INSERT (user_id, provider, provider_user_id), DELETE
+        ON auth_accounts TO eloquence_runtime;
+      GRANT SELECT, INSERT (user_id, token_hash, expires_at), DELETE
+        ON auth_sessions TO eloquence_runtime;
+      GRANT UPDATE (verification_hash, verification_expires_at) ON auth_sessions
+        TO eloquence_runtime;
+      GRANT INSERT (user_id, terms_version, registration_hash) ON terms_acceptances TO eloquence_runtime;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON request_limits, user_send_limits, send_rate_events
+        TO eloquence_runtime;
     `);
 
     await db.query('COMMIT');

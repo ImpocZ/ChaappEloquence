@@ -12,9 +12,14 @@ dist
 dist-ssr
 *.local
 
-#env files
+# Local credentials and secret mounts
 *.env
-my-app/server/.env
+.env.*
+!.env.example
+secrets/
+*.key
+*.pem
+*.dump
 
 # Editor directories and files
 .vscode/*

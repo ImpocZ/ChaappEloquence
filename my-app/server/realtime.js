@@ -1,5 +1,6 @@
 import { Server } from "socket.io";
 import { pool } from "./db.js";
+import { accountWait, peerLimit } from "./requestLimits.js";
 import {
   activeLoginSession,
   loginMarker,
@@ -25,18 +26,32 @@ async function updateContacts(io, userId) {
       online,
     });
   } catch (error) {
-    console.error("Could not update DM presence:", error.message);
+    console.error("Could not update DM presence:", error.code ?? "unknown");
   }
 }
 
 export function setupRealtime(httpServer, sessionMiddleware, frontendOrigin) {
+  const limitHandshakes = peerLimit(180);
   const io = new Server(httpServer, {
+    allowRequest(req, done) {
+      const wait = limitHandshakes(req.socket.remoteAddress);
+      done(wait ? "Too many connections." : null, !wait);
+    },
     cors: {
       origin: frontendOrigin,
       credentials: true,
     },
   });
 
+  io.engine.use((req, res, next) => {
+    // Same-origin polling GETs may omit Origin. Browser WebSockets include it.
+    const origin = req.headers.origin;
+    if ((origin !== undefined || req.headers.upgrade) && origin !== frontendOrigin) {
+      return next(new Error("Invalid connection origin."));
+    }
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
   io.engine.use(sessionMiddleware);
 
   io.use(async (socket, next) => {
@@ -57,6 +72,12 @@ export function setupRealtime(httpServer, sessionMiddleware, frontendOrigin) {
         socket.handshake.auth.loginMarker !== loginMarker(session)
       ) {
         return changed();
+      }
+      const wait = await accountWait(session.user_id, "socket");
+      if (wait) {
+        const error = new Error("Too many connections. Please try again later.");
+        error.data = { code: "REQUEST_LIMIT", retry_after: wait };
+        return next(error);
       }
       socket.data.userId = String(session.user_id);
       socket.data.sessionHash = session.token_hash;
@@ -90,7 +111,7 @@ export function setupRealtime(httpServer, sessionMiddleware, frontendOrigin) {
       socket.data.roomId = roomId;
       return next();
     } catch (error) {
-      console.error("Could not check socket access:", error.message);
+      console.error("Could not check socket access:", error.code ?? "unknown");
       return next(new Error("Could not connect to chat."));
     }
   });
@@ -151,7 +172,7 @@ export function setupRealtime(httpServer, sessionMiddleware, frontendOrigin) {
         socket.emit("user:ready");
       }
     } catch (error) {
-      console.error("Could not join socket channels:", error.message);
+      console.error("Could not join socket channels:", error.code ?? "unknown");
       socket.disconnect(true);
     }
   });

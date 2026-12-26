@@ -1,3 +1,4 @@
+import { consumeApproval } from "./reauthentication.js";
 import express from "express";
 import { randomBytes } from "node:crypto";
 import { pool } from "./db.js";
@@ -60,6 +61,14 @@ export function registerAccountRoutes(app, io, frontendOrigin) {
         });
       }
 
+      if (!await consumeApproval(db, res.locals.login, "delete", req.session.deleteProof)) {
+        await db.query("ROLLBACK");
+        return res.status(403).json({
+          code: "REAUTH_REQUIRED",
+          error: "Verify your linked account again before deleting your profile.",
+        });
+      }
+
       // Seven random bytes produce at most 17 decimal digits.
       // Together with "deleted_user_", this fits varchar(30).
       const suffix = BigInt(
@@ -82,6 +91,7 @@ export function registerAccountRoutes(app, io, frontendOrigin) {
       );
 
       await db.query("DELETE FROM auth_sessions WHERE user_id = $1", [userId]);
+      await db.query("DELETE FROM request_limits WHERE user_id = $1", [userId]);
 
       const memberships = await db.query(
         `UPDATE memberships

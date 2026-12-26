@@ -1,6 +1,7 @@
 <script setup>
 import { apiFetch, loginMarker } from "../composables/tabLogin";
-import { computed, ref, nextTick } from "vue";
+import { computed, ref, nextTick, onMounted } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useTheme } from "../composables/useTheme";
 
 const props = defineProps({
@@ -19,6 +20,9 @@ const savingUsername = ref(false);
 const usernameError = ref("");
 const usernameNotice = ref("");
 const confirmingDeletion = ref(false);
+const verifiedForDeletion = ref(false);
+const route = useRoute();
+const router = useRouter();
 const deletionConfirmation = ref("");
 const deletionInput = ref(null);
 const deleteButton = ref(null);
@@ -35,11 +39,12 @@ const canDelete = computed(
     !busy.value && deletionConfirmation.value === expectedConfirmation.value,
 );
 
-async function startDeletion() {
+async function startDeletion(verified = false) {
   if (busy.value) return;
 
   editingUsername.value = false;
   confirmingDeletion.value = true;
+  verifiedForDeletion.value = verified;
   deletionConfirmation.value = "";
   deletionError.value = "";
 
@@ -77,6 +82,10 @@ async function deleteAccount() {
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
 
+      if (data.code === "REAUTH_REQUIRED") {
+        verifiedForDeletion.value = false;
+        deletionConfirmation.value = "";
+      }
       throw new Error(
         data.error || "Could not delete your account. Please try again.",
       );
@@ -183,6 +192,15 @@ function close() {
     dialog.value?.close();
   }
 }
+
+const linkedProviders = computed(() => providers.filter(provider => isLinked(provider.id)));
+
+onMounted(() => {
+  if (route.query.confirm !== "delete") return;
+  router.replace({ path: route.path, query: { ...route.query, confirm: undefined } });
+  open();
+  startDeletion(props.user.deletionVerified === true);
+});
 
 defineExpose({ open });
 </script>
@@ -358,6 +376,9 @@ defineExpose({ open });
               Connected accounts
             </h3>
 
+            <p v-if="linkedProviders.length < providers.length" class="mb-3 text-center text-sm">
+              To link a new account, first verify your current sign-in.
+            </p>
             <ul class="flex flex-col gap-3">
               <li
                 v-for="provider in providers"
@@ -429,13 +450,40 @@ defineExpose({ open });
               type="button"
               :disabled="busy"
               class="w-full rounded border border-red-800 px-4 py-2 text-sm text-red-800 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950 disabled:opacity-50 sm:w-auto"
-              @click="startDeletion"
+              @click="startDeletion()"
             >
               Delete account
             </button>
           </div>
         </footer>
       </template>
+
+      <section v-else-if="!verifiedForDeletion" class="mt-6 space-y-5">
+        <p class="text-sm leading-relaxed">
+          Verify a linked account first. You’ll have five minutes to confirm
+          deletion when you return.
+        </p>
+        <p v-if="deletionError" role="alert" class="text-sm text-red-800 dark:text-red-400">
+          {{ deletionError }}
+        </p>
+        <form
+          v-for="provider in linkedProviders"
+          :key="provider.id"
+          :action="`/auth/${provider.id}/verify-delete`"
+          method="post"
+        >
+          <input type="hidden" name="loginMarker" :value="loginMarker" />
+          <button
+            type="submit"
+            class="w-full rounded border border-zinc-400 px-4 py-2 text-sm hover:bg-zinc-300 dark:border-zinc-600 dark:hover:bg-zinc-700"
+          >
+            Verify with {{ provider.name }}
+          </button>
+        </form>
+        <button type="button" class="rounded px-4 py-2 text-sm underline" @click="cancelDeletion">
+          Cancel
+        </button>
+      </section>
 
       <form
         v-else
