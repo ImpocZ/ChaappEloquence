@@ -1,4 +1,5 @@
 <script setup>
+import { apiFetch } from "../composables/tabLogin";
 import { onMounted, onUnmounted, ref } from "vue";
 import ChatIcon from "./ChatIcon.vue";
 
@@ -19,7 +20,7 @@ async function loadGifs() {
 
   try {
     const parameters = new URLSearchParams({ q: submittedQuery });
-    const response = await fetch(`/api/gifs?${parameters.toString()}`, {
+    const response = await apiFetch(`/api/gifs?${parameters.toString()}`, {
       credentials: "include",
       signal: controller.signal,
     });
@@ -62,6 +63,7 @@ onUnmounted(() => controller?.abort());
         id="gif-search"
         v-model="query"
         type="search"
+        autofocus
         maxlength="200"
         placeholder="Search GIFs…"
         autocomplete="off"
@@ -77,7 +79,7 @@ onUnmounted(() => controller?.abort());
       </button>
     </form>
 
-    <div class="my-4 flex min-w-0 items-center justify-between gap-3">
+    <div class="my-2 flex min-w-0 sm:my-4 items-center justify-between gap-3">
       <h3 class="min-w-0 break-words text-sm font-medium">
         {{ loadedQuery ? `Results for “${loadedQuery}”` : "Trending GIFs" }}
       </h3>
@@ -155,9 +157,9 @@ onUnmounted(() => controller?.abort());
     </div>
 
     <footer
-      class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3 text-[11px] text-[var(--muted)]"
+      class="mt-2 flex flex-wrap sm:mt-4 items-center justify-between gap-2 border-t border-[var(--line)] pt-3 text-[11px] text-[var(--muted)]"
     >
-      <span>Choose a GIF to preview before sending</span>
+      <span class="hidden sm:inline">Choose a GIF to preview before sending</span>
       <a
         href="https://klipy.com"
         target="_blank"

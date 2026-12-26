@@ -1,40 +1,61 @@
 <script setup>
-  import { ref } from 'vue'
-  import Authentication from '../composables/Authentication.vue'
+import { ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import PublicLayout from "../components/PublicLayout.vue";
+import Authentication from "../composables/Authentication.vue";
+import ChatIcon from "../components/ChatIcon.vue";
+import NightChat from "../components/NightChat.vue";
 
-  const showAuth = ref(false)
-
-  const openAuthentication = () => {
-    showAuth.value = true
-  }
+const route = useRoute();
+const router = useRouter();
+const notice = ref(
+  route.query.notice === "logout"
+    ? "You’re signed out of Eloquence. On a shared computer, sign out of GitHub or Google too."
+    : route.query.notice === "deleted"
+      ? "Your Eloquence account has been deleted."
+      : "",
+);
+if (notice.value) router.replace("/");
 </script>
 
 <template>
-  <header>
-    <div class="flex justify-center gap-4 mb-4">
-      <a href="/about" class="text-sm text-gray-400 hover:text-white">About</a>
-      <a href="/support" class="text-sm text-gray-400 hover:text-white">Support</a>
-      <a href="/privacy" class="text-sm text-gray-400 hover:text-white">Terms and Conditions</a>
+  <PublicLayout>
+    <div
+      v-if="notice"
+      role="status"
+      class="mt-4 flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--panel)] px-4 py-2 text-sm"
+    >
+      {{ notice }}
+      <button
+        class="icon-button"
+        aria-label="Dismiss notification"
+        @click="notice = ''"
+      >
+        <ChatIcon name="close" />
+      </button>
     </div>
-    <h1>Chaap-Eloquence</h1>
-  </header>
-  <main>
-    <button id="ChaapButton" @click="openAuthentication">Into The Underworld</button>
-  </main>
-  <footer>&copy; 2026 Chaap-Eloquence. All rights reserved.</footer>
-
-  <!-- Modal overlay -->
-  <Teleport to="body">
-    <div v-if="showAuth" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-      <div class="bg-gray-900 rounded-lg p-6 w-80 relative">
-        <button @click="showAuth = false" class="absolute top-2 right-3 text-gray-400 hover:text-white">✕</button>
-        <Authentication />
-      </div>
-    </div>
-  </Teleport>
+    <main
+      class="grid flex-1 items-center gap-10 py-10 md:grid-cols-[1fr_1.04fr] md:gap-8 md:py-16 lg:gap-16"
+    >
+      <section>
+        <h1
+          class="text-[clamp(2.35rem,5.25vw,4.85rem)] font-bold leading-[1.06] tracking-[-0.06em]"
+        >
+          Good company.<br /><span class="text-[var(--accent)]"
+            >Great chat.</span
+          >
+        </h1>
+        <p
+          class="mt-5 max-w-[25rem] text-base leading-relaxed text-[var(--muted)] sm:text-lg"
+        >
+          Join a room, catch up with friends or take a conversation to DMs.
+        </p>
+        <div class="mt-8"><Authentication /></div>
+        <p class="mt-4 max-w-sm text-xs leading-relaxed text-[var(--muted)]">
+          New here? Choose a provider to create your account.
+        </p>
+      </section>
+      <NightChat />
+    </main>
+  </PublicLayout>
 </template>
-
-<style scoped>
-  
-
-</style>

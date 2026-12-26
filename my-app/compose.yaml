@@ -113,5 +113,23 @@ secrets:
   gif_key:
     environment: GIF_API_KEY
 
+secrets:
+  pg_password:
+    environment: PGPASSWORD
+  migration_password:
+    environment: MIGRATION_PASSWORD
+  runtime_password:
+    environment: RUNTIME_PASSWORD
+  github_secret:
+    environment: GITHUB_CLIENT_SECRET
+  google_secret:
+    environment: GOOGLE_CLIENT_SECRET
+  signing_key_1:
+    environment: SECRET_KEY1
+  signing_key_2:
+    environment: SECRET_KEY2
+  gif_key:
+    environment: GIF_API_KEY
+
 volumes:
   postgres_data:

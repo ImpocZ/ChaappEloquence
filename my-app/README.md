@@ -1,3 +1,139 @@
-# Docker run
-sudo docker compose --env-file .env up --build
-You need to put your own identials inside the .env file
+# Eloquence
+
+## Docker Compose
+
+Run `docker compose --env-file .env up --build` from `my-app` with a modern
+Docker Compose plugin. If your local configuration lives in `server/.env`,
+use that path for `--env-file`. Keep the file private and out of Git.
+Local builds use the working tree for both setup and backend. To run a
+published release instead, set `ELOQUENCE_IMAGE` to a matching image digest
+and use `docker compose --env-file .env up --no-build --pull always`.
+
+### Upgrade and database roles
+
+Use a dedicated PostgreSQL 17 database. Before starting the updated stack,
+keep the existing `PGPASSWORD` for the `chatting_app` administrator and add
+two independent random single-line secrets, `MIGRATION_PASSWORD` and
+`RUNTIME_PASSWORD`. Use a private Compose environment file outside the source
+tree or supply the values through your deployment system. Keep the existing
+volume. Build the new image for both jobs. Older images lack migration 12
+and the checks for separate roles.
+
+| Service | Database login | Responsibility |
+| --- | --- | --- |
+| `db` | `chatting_app` | Initializes PostgreSQL using the administrator password |
+| `provision` | `chatting_app` | Prepares both logins and transfers existing Eloquence objects to the migration role |
+| `setup` | `eloquence_migrator` | Applies checksummed migrations, seeds general rooms and grants application permissions |
+| `backend` | `eloquence_runtime` | Handles chat, accounts and rate limits with restricted table and column access |
+
+Compose runs these steps in order. Only the short-lived provisioning job
+receives all three database passwords. It uses PostgreSQL's [password
+prompt](https://www.postgresql.org/docs/17/app-psql.html) and SCRAM.
+On later runs it checks existing credentials and leaves passwords unchanged.
+Rotate a password in PostgreSQL and update its mounted secret together.
+
+On the first upgrade, take a backup and stop older backends before switching
+credentials. The provisioning script expects the original administrator to
+own the existing Eloquence tables, enums and trigger function. It restricts
+public schema creation and temporary table privileges in the dedicated
+database. Setup refreshes access on the application tables, including removal
+of previous public and runtime grants. Existing accounts, messages and the
+migration history stay in place. Migration 11 adds request counters.
+Migration 12 adds two nullable fields to login sessions for temporary approvals.
+
+### Configuration
+
+- Set `FRONTEND_ORIGIN` to the exact public browser origin, including the port
+  when needed. Use `http://localhost:3001` for direct Compose access,
+  `http://localhost:5173` for Vite, or the forwarded HTTPS origin for
+  Codespaces or Kubernetes. Keep the frontend and API on the same origin.
+- Set `GITHUB_CLIENT_ID`, `GOOGLE_CLIENT_ID`, `GITHUB_CALLBACK_URL` and
+  `GOOGLE_CALLBACK_URL` for that deployment. Register the corresponding
+  callback paths `/callback` and `/auth/google/callback` with the providers.
+  An HTTPS deployment requires callbacks on the same HTTPS origin.
+- Compose mounts `RUNTIME_PASSWORD` as the backend's `PGPASSWORD_FILE` alongside
+  the two signing keys `SECRET_KEY1` and `SECRET_KEY2`, `GITHUB_CLIENT_SECRET`,
+  `GOOGLE_CLIENT_SECRET` and `GIF_API_KEY`. Supply two independent, random
+  signing keys and keep them consistent across replicas.
+- For direct Node.js runs, give each process only its own environment.
+  Use the role in the table for `PGUSER` and that role's password for
+  `PGPASSWORD` or `PGPASSWORD_FILE`. Keep the administrator and migration
+  credentials out of the server's dotenv file. Each secret supports either
+  the variable or its corresponding `_FILE` path. Restart after rotation.
+
+### HTTPS, Codespaces and Kubernetes
+
+HTTP development is limited to `localhost`, `127.0.0.1` and `[::1]`.
+For HTTPS, both signed cookies use the [`__Host-` prefix](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes),
+`Secure`, `HttpOnly`, `Path=/` and `SameSite=Lax`. Users on HTTPS will sign in
+again once after the name change. The browser can return from an OAuth
+provider through a top-level GET. The server still enforces the one-hour
+session deadline and immediate logout.
+
+- Terminate HTTPS at the ingress and overwrite `X-Forwarded-Proto` with the
+  actual browser protocol. Set `TRUSTED_PROXIES` to a comma-separated list
+  of the direct ingress IP addresses or restricted CIDRs. Restrict backend
+  traffic to that ingress. Both HTTP and Socket.IO require the trusted peer
+  to send the single value `https`. Enable WebSocket upgrades and use a TCP
+  readiness probe for the internal port. See the [Express proxy guidance](https://expressjs.com/en/guide/behind-proxies/).
+- With an `*.app.github.dev` origin the local Codespaces tunnel or Vite proxy
+  is trusted over loopback by default. When Docker adds a network hop,
+  configure the actual proxy address seen by the container. Avoid trusting
+  the whole cluster network. Other HTTPS origins have no default proxy trust.
+- For Kubernetes or a local installation outside Compose, run
+  `sh deploy/provision.sh` as a separate administrator Job or have the DBA
+  prepare the same roles and ownership. The script uses `psql`, `setsid`,
+  `PGHOST`, `PGPORT`, `PGDATABASE`, administrator `PGUSER` and mounted paths
+  `PGPASSWORD_FILE`, `MIGRATION_PASSWORD_FILE`, `RUNTIME_PASSWORD_FILE`.
+  Mount both files from `deploy/` together. With the application image,
+  run `node server/setupDatabase.js` as a migration Job and wait for success
+  before starting `node server/server.js` in the Deployment. Mount only the
+  matching role's secret as `PGPASSWORD_FILE` in each workload.
+
+### Verification in account settings
+
+Adding a sign-in method first asks the existing provider to identify the
+current user. Only a matching provider account ID starts the second provider
+flow. Deletion allows any linked provider and still requires typing
+`DELETE <current username>` on return. A callback alone never deletes data.
+
+A fresh provider check has five minutes to finish. The resulting approval
+lasts up to five minutes, applies to one action on one login and is consumed
+in the same transaction as the change. Starting another verification
+replaces it. A signed cookie carries the browser's proof and PostgreSQL
+stores its hash. The GitHub flow also binds the authorization code to its
+original request using PKCE. Google checks the ID token and a fresh nonce.
+[GitHub](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)
+and [Google](https://developers.google.com/identity/openid-connect/openid-connect)
+can use an existing provider session when showing the account picker.
+A fresh password or MFA prompt depends on the provider.
+
+### Request limits
+
+Limits use one-minute windows. PostgreSQL shares account counters across
+replicas. Each account gets 90 user lookups, 30 message searches, 30 GIF
+searches, 12 GIF verification attempts, 10 username submissions, 60 message
+deletions and 60 socket admissions per minute. Each category is independent.
+The existing delivery, repeat-message and GIF cooldown rules still apply.
+
+Each backend also limits the direct network peer to 90 OAuth starts, links
+or verification requests, 90 callbacks, 180 registration requests and 180 socket handshakes
+per minute. Behind a proxy, users can share that budget. Configure per-client
+limits at the ingress and size the shared limits for expected traffic.
+Rate limits ignore forwarded client IP addresses. HTTP throttling returns 429 and a
+`Retry-After` delay in seconds.
+
+## Regression tests
+
+Run `npm test` from `my-app` after installing the project's dependencies. Use
+Node.js 24, PostgreSQL 17 server and client tools, and `setsid` as a non-root user on Linux or in
+Codespaces. The suite locates `initdb` and `pg_ctl` using `pg_config --bindir`.
+Set `PG_BINDIR` to the PostgreSQL 17 binary directory if needed.
+
+Each run starts the application on a temporary loopback port and creates a
+private PostgreSQL cluster under `/tmp`. The suite tests a fresh installation and an
+upgrade from migration 11, checks the restricted database roles and runs
+the application as `eloquence_runtime`. It removes only its own fixture on
+shutdown.
+GitHub, Google and GIF provider responses are simulated. No Docker service,
+application credentials or existing database are required.

@@ -1,4 +1,5 @@
 <script setup>
+import { apiFetch } from "../composables/tabLogin";
 import { ref } from "vue";
 
 const emit = defineEmits(["saved"]);
@@ -11,7 +12,7 @@ async function saveUsername() {
   error.value = "";
 
   try {
-    const response = await fetch("/api/me/username", {
+    const response = await apiFetch("/api/me/username", {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },

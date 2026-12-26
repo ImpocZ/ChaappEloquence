@@ -6,6 +6,14 @@ import {
   sendLimitResponse,
 } from "./sendLimits.js";
 
+function validRecipientId(value) {
+  return (
+    typeof value === "string" &&
+    /^[1-9]\d{0,18}$/.test(value) &&
+    BigInt(value) <= 9223372036854775807n
+  );
+}
+
 export function registerDirectMessageRoutes(app, io) {
   app.get("/api/dms/user", async (req, res) => {
     const userId = req.session?.userId;
@@ -14,13 +22,9 @@ export function registerDirectMessageRoutes(app, io) {
       return res.status(401).json({ error: "Not signed in." });
     }
 
-    const username =
-      typeof req.query.username === "string" ? req.query.username.trim() : "";
-
-    if (username.length === 0 || username.length > 30) {
-      return res.status(400).json({
-        error: "Enter a username between 1 and 30 characters.",
-      });
+    const recipientId = req.query.user_id;
+    if (!validRecipientId(recipientId)) {
+      return res.status(400).json({ error: "Invalid recipient ID." });
     }
 
     try {
@@ -48,21 +52,22 @@ export function registerDirectMessageRoutes(app, io) {
       const result = await pool.query(
         `SELECT user_id, username, avatar_url AS avatar
          FROM users
-         WHERE lower(username) = lower($1)
+         WHERE user_id = $1
           AND user_id <> $2
+          AND username IS NOT NULL
           AND deleted_at IS NULL`,
-        [username, userId],
+        [recipientId, userId],
       );
 
       if (result.rows.length === 0) {
         return res.status(404).json({
-          error: "No other user found with that username.",
+          error: "This user is unavailable.",
         });
       }
 
       return res.json(result.rows[0]);
     } catch (error) {
-      console.error("Could not find DM user:", error.message);
+      console.error("Could not find DM user:", error.code ?? "unknown");
 
       return res.status(500).json({
         error: "Could not look up that user.",
@@ -79,9 +84,9 @@ export function registerDirectMessageRoutes(app, io) {
     const search =
       typeof req.query.search === "string" ? req.query.search.trim() : "";
 
-    if (search.length < 2 || search.length > 30) {
+    if (search.length < 1 || search.length > 30) {
       return res.status(400).json({
-        error: "Enter between 2 and 30 characters to search.",
+        error: "Enter between 1 and 30 characters to search.",
       });
     }
 
@@ -127,7 +132,7 @@ export function registerDirectMessageRoutes(app, io) {
 
       return res.json(result.rows);
     } catch (error) {
-      console.error("Could not search for DM users:", error.message);
+      console.error("Could not search for DM users:", error.code ?? "unknown");
 
       return res.status(500).json({
         error: "Could not search for users.",
@@ -144,11 +149,7 @@ export function registerDirectMessageRoutes(app, io) {
 
     const recipientId = req.body?.recipient_id;
 
-    if (
-      typeof recipientId !== "string" ||
-      !/^[1-9]\d{0,18}$/.test(recipientId) ||
-      BigInt(recipientId) > 9223372036854775807n
-    ) {
+    if (!validRecipientId(recipientId)) {
       return res.status(400).json({
         error: "Invalid recipient ID.",
       });
@@ -160,16 +161,13 @@ export function registerDirectMessageRoutes(app, io) {
       });
     }
 
-    const introMessage =
-      typeof req.body?.intro_message === "string"
-        ? req.body.intro_message.trim()
-        : "";
-
-    if (introMessage.length === 0 || introMessage.length > 2000) {
+    const raw = req.body?.intro_message ?? "";
+    if (typeof raw !== "string" || raw.length > 2000) {
       return res.status(400).json({
-        error: "Write an introductory message between 1 and 2000 characters.",
+        error: "Use up to 2,000 characters for your introduction.",
       });
     }
+    const introMessage = raw.trim();
 
     let db;
     let transactionOpen = false;
@@ -298,11 +296,11 @@ export function registerDirectMessageRoutes(app, io) {
         try {
           await db.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Could not roll back DM:", rollbackError.message);
+          console.error("Could not roll back DM:", rollbackError.code ?? "unknown");
         }
       }
 
-      console.error("Could not create DM invitation:", error.message);
+      console.error("Could not create DM invitation:", error.code ?? "unknown");
 
       return res.status(500).json({
         error: "Could not create the invitation.",
@@ -340,7 +338,7 @@ export function registerDirectMessageRoutes(app, io) {
 
       return res.json(result.rows);
     } catch (error) {
-      console.error("Could not load invitations:", error.message);
+      console.error("Could not load invitations:", error.code ?? "unknown");
 
       return res.status(500).json({
         error: "Could not load invitations.",
@@ -473,24 +471,26 @@ export function registerDirectMessageRoutes(app, io) {
             throw new Error("DM must have memberships for both participants.");
           }
 
-          const senderMembership = membershipsResult.rows.find(
-            (membership) =>
-              String(membership.user_id) === String(invitation.sender_id),
-          );
+          if (invitation.intro_message.trim()) {
+            const senderMembership = membershipsResult.rows.find(
+              (membership) =>
+                String(membership.user_id) === String(invitation.sender_id),
+            );
 
-          await db.query(
-            `INSERT INTO messages (
-               membership_id,
-               content,
-               created_at
-             )
-             VALUES ($1, $2, $3)`,
-            [
-              senderMembership.membership_id,
-              invitation.intro_message,
-              invitation.created_at,
-            ],
-          );
+            await db.query(
+              `INSERT INTO messages (
+                 membership_id,
+                 content,
+                 created_at
+               )
+               VALUES ($1, $2, $3)`,
+              [
+                senderMembership.membership_id,
+                invitation.intro_message,
+                invitation.created_at,
+              ],
+            );
+          }
         }
 
         await db.query(
@@ -526,11 +526,11 @@ export function registerDirectMessageRoutes(app, io) {
           try {
             await db.query("ROLLBACK");
           } catch (rollbackError) {
-            console.error("Could not roll back DM:", rollbackError.message);
+            console.error("Could not roll back DM:", rollbackError.code ?? "unknown");
           }
         }
 
-        console.error("Could not respond to invitation:", error.message);
+        console.error("Could not respond to invitation:", error.code ?? "unknown");
 
         return res.status(500).json({
           error: "Could not respond to the invitation.",
