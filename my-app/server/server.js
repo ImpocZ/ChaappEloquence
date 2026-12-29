@@ -81,7 +81,7 @@ registerAccountRoutes(app, io, frontendOrigin);
 registerGifRoutes(app);
 registerAuthRoutes(app, frontendOrigin, io);
 registerRoomRoutes(app, io);
-registerMessageRoutes(app, io);
+registerMessageRoutes(app, io, frontendOrigin);
 registerDirectMessageRoutes(app, io);
 
 const frontendDirectory = fileURLToPath(new URL("../dist/", import.meta.url));

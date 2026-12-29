@@ -1,12 +1,13 @@
 <script setup>
 import { apiFetch, bindLogin, loginMarker } from "../composables/tabLogin";
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { io } from "socket.io-client";
 import { useSpeechToText } from "../composables/useSpeechToText.js";
 import MessageSearch from "./MessageSearch.vue";
 import GifPicker from "./GifPicker.vue";
 import ChatIcon from "./ChatIcon.vue";
 import MessageActionsSheet from "./MessageActionsSheet.vue";
+import InlineMessageEditor from "./InlineMessageEditor.vue";
 
 const props = defineProps({
   roomId: { type: String, required: true },
@@ -54,6 +55,14 @@ const selectedGif = ref(null);
 const deleteDialog = ref(null);
 const messageToDelete = ref(null);
 const messageActionsSheet = ref(null);
+const editingId = ref(null);
+const editingMessage = computed(() => {
+  if (!editingId.value || props.archived) return null;
+  return messages.value.find(m => m.message_id === editingId.value && m.is_own && canUseMessage(m));
+});
+watch(editingMessage, message => {
+  if (!message) editingId.value = null;
+});
 const atLatest = ref(true);
 
 const draftLimit = 2000;
@@ -260,7 +269,7 @@ async function loadMessages({ append = false, reset = false } = {}) {
     let page = await fetchPage(null, context);
     if (version !== refreshVersion) return;
     let incoming = page.items;
-    // Keep the already loaded prefix on an append. On deletion or reconnect,
+    // Keep the already loaded prefix on an append. On edits, deletion or reconnect,
     // revalidate loaded pages too, including reply previews and GIFs.
     if (!reset && messages.value.length && incoming.length) {
       const first = messages.value[0].message_id;
@@ -295,6 +304,8 @@ async function loadMessages({ append = false, reset = false } = {}) {
       if (original && !canUseMessage(original)) {
         replyingTo.value = null;
         sendError.value = "That message is no longer available for replies.";
+      } else if (original) {
+        replyingTo.value = original;
       }
     }
   } catch {
@@ -404,6 +415,16 @@ async function selectGif(gif) {
   draftInput.value?.focus({ preventScroll: true });
 }
 
+function canEdit(message) {
+  return !editingId.value && !props.archived && message.is_own && canUseMessage(message);
+}
+
+function editMessage(message) {
+  if (!canEdit(message)) return;
+  openMenuId.value = null;
+  editingId.value = message.message_id;
+}
+
 function deleteMessage(message) {
   if (!message.is_own || message.deleted_at || deleting.value) return;
   if (!deleteDialog.value || deleteDialog.value.open) return;
@@ -447,12 +468,7 @@ async function confirmDeleteMessage() {
 async function selectReply(message) {
   if (props.archived || !canUseMessage(message) || sending.value) return;
 
-  replyingTo.value = {
-    message_id: message.message_id,
-    username: message.username,
-    content: message.content,
-    attachment: message.attachment,
-  };
+  replyingTo.value = message;
 
   openMenuId.value = null;
   sendError.value = "";
@@ -710,8 +726,8 @@ onUnmounted(() => {
           :key="message.message_id"
           :id="messageElementId(message.message_id)"
           tabindex="-1"
-          @pointerdown="messageActionsSheet?.startPress($event, message)"
-          @contextmenu="messageActionsSheet?.preventNativeMenu($event, message)"
+          @pointerdown="editingMessage !== message && messageActionsSheet?.startPress($event, message)"
+          @contextmenu="editingMessage !== message && messageActionsSheet?.preventNativeMenu($event, message)"
           class="group rounded-md border border-[var(--line)] bg-[var(--panel)] p-3 sm:p-4 message-long-press"
         >
           <header class="flex items-start gap-3">
@@ -767,9 +783,15 @@ onUnmounted(() => {
                   class="text-[11px] text-[var(--muted)]"
                   >{{ formatTime(message.created_at) }}</time
                 >
+                <time
+                  v-if="message.edited_at && !message.deleted_at"
+                  :datetime="message.edited_at"
+                  :title="formatDate(message.edited_at)"
+                  class="text-[11px] italic text-[var(--muted)]"
+                >(edited)</time>
               </div>
             </div>
-            <div v-if="canUseMessage(message)" class="flex shrink-0 items-end">
+            <div v-if="editingMessage !== message && canUseMessage(message)" class="flex shrink-0 items-end">
               <button
                 v-if="!props.archived"
                 type="button"
@@ -847,6 +869,15 @@ onUnmounted(() => {
             </button>
 
             <button
+              v-if="canEdit(message)"
+              type="button"
+              class="chat-button border-transparent"
+              @click="editMessage(message)"
+            >
+              <ChatIcon name="edit" class="!h-4 !w-4" />
+              Edit message
+            </button>
+            <button
               v-if="message.is_own"
               type="button"
               class="chat-button col-span-2 w-full border-transparent text-[var(--danger)] hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300 sm:w-auto"
@@ -881,7 +912,7 @@ onUnmounted(() => {
                 >
                   <strong
                     class="block break-words text-xs text-[var(--accent)]"
-                    >{{ message.reply.username }}</strong><span
+                    >{{ message.reply.username }}{{ message.reply.edited_at ? " (edited)" : "" }}</strong><span
                     v-if="message.reply.content"
                     class="block break-words text-xs"
                     >{{ message.reply.content }}</span
@@ -901,8 +932,16 @@ onUnmounted(() => {
               >
                 <ChatIcon name="forward" class="!h-3.5 !w-3.5" />Sent forward
               </p>
+              <InlineMessageEditor
+                v-if="editingMessage === message"
+                :message="message"
+                :room-id="props.roomId"
+                :limit="draftLimit"
+                @close="editingId = null"
+                @refresh="loadMessages()"
+              />
               <p
-                v-if="message.content"
+                v-else-if="message.content"
                 class="whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
               >
                 {{ message.content }}
@@ -1144,11 +1183,13 @@ onUnmounted(() => {
       :messages="messages"
       :archived="props.archived"
       :can-use-message="canUseMessage"
+      :can-edit="canEdit"
       :can-contact="canContact"
       :dm-action-label="dmActionLabel"
       :sending="sending"
       :deleting="deleting"
       @reply="selectReply"
+      @edit="editMessage"
       @forward="requestForward"
       @dm-request="requestDm"
       @delete="deleteMessage"

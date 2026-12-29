@@ -113,7 +113,7 @@ async function screenGifRequest(send) {
   }
 }
 
-export function registerMessageRoutes(app, io) {
+export function registerMessageRoutes(app, io, frontendOrigin) {
   app.post("/api/rooms/:roomId/messages", express.json(), async (req, res) => {
     const userId = req.session?.userId;
 
@@ -324,7 +324,7 @@ export function registerMessageRoutes(app, io) {
         `SELECT found.*
          FROM memberships viewer
          LEFT JOIN LATERAL (
-           SELECT m.message_id, m.created_at, u.username,
+           SELECT m.message_id, m.created_at, m.edited_at, u.username,
                   substring(m.content FROM greatest(pos.start_at - 35, 1)
                             FOR char_length($3) + 100) AS excerpt
            FROM memberships author
@@ -383,6 +383,7 @@ export function registerMessageRoutes(app, io) {
                         ELSE NULL
                     END AS content,
                     messages.created_at,
+                    messages.edited_at,
                     messages.deleted_at,
                     messages.is_forwarded,
                     messages.reply_to_message_id,
@@ -420,6 +421,8 @@ export function registerMessageRoutes(app, io) {
                                 WHEN original.deleted_at IS NULL THEN left(original.content, 150)
                                 ELSE NULL
                             END,
+                            'edited_at',
+                            original.edited_at,
                             'deleted_at',
                             original.deleted_at,
                             'attachment',
@@ -569,6 +572,7 @@ export function registerMessageRoutes(app, io) {
                   ELSE NULL
               END AS content,
               context.created_at,
+              context.edited_at,
               context.deleted_at,
               context.is_forwarded,
               context.reply_to_message_id,
@@ -606,6 +610,8 @@ export function registerMessageRoutes(app, io) {
                           WHEN original.deleted_at IS NULL THEN left(original.content, 150)
                           ELSE NULL
                       END,
+                      'edited_at',
+                      original.edited_at,
                       'deleted_at',
                       original.deleted_at,
                       'attachment',
@@ -670,6 +676,93 @@ export function registerMessageRoutes(app, io) {
     },
   );
 
+  app.patch(
+    "/api/rooms/:roomId/messages/:messageId",
+    express.json({ limit: "16kb" }),
+    async (req, res) => {
+      const userId = req.session?.userId;
+      const { roomId, messageId } = req.params;
+      if (userId == null) return res.status(401).json({ error: "Not signed in." });
+      if (req.get("origin") !== frontendOrigin) {
+        return res.status(403).json({ error: "Invalid request origin." });
+      }
+      if (!isValidId(roomId) || !isValidId(messageId)) {
+        return res.status(400).json({ error: "Invalid room or message ID." });
+      }
+      const { content: raw, expected_edited_at: expected = null } = req.body ?? {};
+      if (
+        typeof raw !== "string" || raw.length > 2000 || raw.includes("\0") ||
+        !raw.isWellFormed() || (expected !== null && typeof expected !== "string") ||
+        Object.keys(req.body).some(key => key !== "content" && key !== "expected_edited_at")
+      ) {
+        return res.status(400).json({ error: "Invalid edit. Use up to 2,000 characters." });
+      }
+      const content = raw.trim() || null;
+      const db = await pool.connect();
+      let committed = false;
+      try {
+        await db.query("BEGIN");
+        if (!(await lockSendingUsers(db, userId)) || !(await canDeliver(db, userId, [roomId]))) {
+          return res.status(403).json({ error: "This conversation is archived or unavailable." });
+        }
+
+        // Lock only the caller's live message in this room. A concurrent delete
+        // or edit must finish before we compare the version and charge quota.
+        const { rows: [message] } = await db.query(
+          `SELECT m.content, m.edited_at, a.message_id IS NOT NULL AS has_gif
+           FROM messages m
+           JOIN memberships author ON author.membership_id = m.membership_id
+           LEFT JOIN message_attachments a ON a.message_id = m.message_id
+           WHERE author.user_id = $1 AND author.room_id = $2 AND author.membership_active
+             AND m.message_id = $3 AND m.deleted_at IS NULL
+           FOR NO KEY UPDATE OF m`,
+          [userId, roomId, messageId],
+        );
+        if (!message) return res.status(404).json({ error: "Message unavailable." });
+        if (!(await activeLoginSession(req.session, db))) {
+          return res.status(401).json({ error: "Please sign in again." });
+        }
+        if ((message.edited_at?.toISOString() ?? null) !== expected) {
+          return res.status(409).json({ error: "This message changed. Reopen it to edit the latest version." });
+        }
+        if (!content && !message.has_gif) {
+          return res.status(400).json({ error: "Enter some text or delete the message instead." });
+        }
+        if (content === message.content) return res.status(204).end();
+
+        // Changing a caption does not send the GIF again.
+        const denial = await checkSendLimits(db, userId, { content });
+        if (denial) {
+          await db.query("COMMIT");
+          committed = true;
+          return sendLimitResponse(res, denial);
+        }
+        await db.query(
+          `UPDATE messages SET content = $2,
+             edited_at = greatest(clock_timestamp(), edited_at + interval '1 millisecond')
+           WHERE message_id = $1`,
+          [messageId, content],
+        );
+        await finalizeSendLimits(db, userId);
+        await db.query("COMMIT");
+        committed = true;
+      } finally {
+        if (!committed) {
+          try {
+            await db.query("ROLLBACK");
+          } catch (error) {
+            db.release(error);
+            throw error;
+          }
+        }
+        db.release();
+      }
+
+      io.to(`room:${roomId}`).emit("messages:changed");
+      return res.status(204).end();
+    },
+  );
+
   app.delete("/api/rooms/:roomId/messages/:messageId", async (req, res) => {
     const userId = req.session?.userId;
     const { roomId, messageId } = req.params;
@@ -691,6 +784,7 @@ export function registerMessageRoutes(app, io) {
                 UPDATE messages AS message
                 SET
                     deleted_at = COALESCE(message.deleted_at, now()),
+                    edited_at = NULL,
                     content = NULL
                 FROM
                     memberships AS author

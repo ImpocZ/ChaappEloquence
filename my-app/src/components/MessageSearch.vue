@@ -115,6 +115,7 @@ async function search() {
           class="ml-2 text-xs text-[var(--muted)]"
           >{{ new Date(hit.created_at).toLocaleString() }}</time
         >
+        <span v-if="hit.edited_at" class="ml-1 text-xs italic text-[var(--muted)]">(edited)</span>
         <span class="block break-words">{{ hit.excerpt }}</span>
       </button>
     </div>

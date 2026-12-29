@@ -97,8 +97,8 @@ keep the existing `PGPASSWORD` for the `chatting_app` administrator and add
 two independent random single-line secrets, `MIGRATION_PASSWORD` and
 `RUNTIME_PASSWORD`. Use a private Compose environment file outside the source
 tree or supply the values through your deployment system. Keep the existing
-volume. Build the new image for both jobs. Older images lack migration 12
-and the checks for separate roles.
+volume. Build the new image for both jobs so setup applies migration 13
+before the backend starts reading edit timestamps.
 
 | Service | Database login | Responsibility |
 | --- | --- | --- |
@@ -121,6 +121,8 @@ database. Setup refreshes access on the application tables, including removal
 of previous public and runtime grants. Existing accounts, messages and the
 migration history stay in place. Migration 11 adds request counters.
 Migration 12 adds two nullable fields to login sessions for temporary approvals.
+Migration 13 adds a nullable edit timestamp. Existing messages keep their
+original content and show no edit label until the author changes them.
 
 ### Configuration
 
@@ -189,13 +191,22 @@ and [Google](https://developers.google.com/identity/openid-connect/openid-connec
 can use an existing provider session when showing the account picker.
 A fresh password or MFA prompt depends on the provider.
 
+### Editing messages
+
+Open the message options menu (long-press on a phone) and choose **Edit message**.
+You can change your own text or GIF captions in active conversations. Edits
+preserve the original send time, attachments and reply target. A forwarded copy
+is independent of the original. If another tab saves an edit first, reopen
+the editor to see the latest text.
+
 ### Request limits
 
 Limits use one-minute windows. PostgreSQL shares account counters across
 replicas. Each account gets 90 user lookups, 30 message searches, 30 GIF
 searches, 12 GIF verification attempts, 10 username submissions, 60 message
-deletions and 60 socket admissions per minute. Each category is independent.
-The existing delivery, repeat-message and GIF cooldown rules still apply.
+deletions, 60 edit attempts and 60 socket admissions per minute. Each category
+is independent. Saved edits also count toward the shared 40-message limit
+and repeat-message checks. Editing a caption does not restart the GIF cooldown.
 
 Each backend also limits the direct network peer to 90 OAuth starts, links
 or verification requests, 90 callbacks, 180 registration requests and 180 socket handshakes

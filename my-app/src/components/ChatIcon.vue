@@ -7,7 +7,7 @@ const props = defineProps({
 
 const names = new Set([
   "chat", "hash", "inbox", "search", "send", "reply", "forward",
-  "trash", "close", "chevron", "settings", "logout", "moon", "sun", "more",
+  "edit", "trash", "close", "chevron", "settings", "logout", "moon", "sun", "more",
   "microphone",
 ]);
 

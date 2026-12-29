@@ -5,13 +5,14 @@ import ChatIcon from "./ChatIcon.vue";
 const props = defineProps({
   messages: { type: Array, required: true },
   canUseMessage: { type: Function, required: true },
+  canEdit: { type: Function, required: true },
   canContact: { type: Function, required: true },
   dmActionLabel: { type: Function, required: true },
   archived: Boolean,
   sending: { type: Boolean, default: false },
   deleting: { type: Boolean, default: false },
 });
-const emit = defineEmits(["reply", "forward", "dm-request", "delete"]);
+const emit = defineEmits(["reply", "forward", "dm-request", "edit", "delete"]);
 const dialog = ref(null);
 const selectedId = ref(null);
 const selected = computed(() =>
@@ -138,6 +139,7 @@ async function choose(action) {
   const message = selected.value;
   if (!message || !props.canUseMessage(message)) return close();
   if (action === "reply" && props.archived) return;
+  if (action === "edit" && !props.canEdit(message)) return;
   if (["reply", "forward"].includes(action) && props.sending) return;
   if (action === "delete" && (!message.is_own || props.deleting)) return;
   if (action === "dm-request" && !props.canContact(message)) return;
@@ -256,6 +258,14 @@ defineExpose({ startPress, preventNativeMenu, open });
         @click="choose('dm-request')"
       >
         <ChatIcon name="chat" /> {{ props.dmActionLabel(selected) }}
+      </button>
+      <button
+        v-if="props.canEdit(selected)"
+        type="button"
+        class="chat-button col-span-2 w-full border-transparent"
+        @click="choose('edit')"
+      >
+        <ChatIcon name="edit" /> Edit message
       </button>
       <button
         v-if="selected.is_own"

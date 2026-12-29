@@ -54,6 +54,7 @@ export const perMinute = Object.freeze({
   search: 30,
   gifs: 30,
   verifyGif: 12,
+  editMessage: 60,
   deleteMessage: 60,
   socket: 60,
 });
@@ -94,5 +95,6 @@ export function limitAccountRequests(app) {
   app.get(["/api/dms/user", "/api/dms/users"], byAccount("people"));
   app.get("/api/rooms/:roomId/messages/search", byAccount("search"));
   app.get("/api/gifs", byAccount("gifs"));
+  app.patch("/api/rooms/:roomId/messages/:messageId", byAccount("editMessage"));
   app.delete("/api/rooms/:roomId/messages/:messageId", byAccount("deleteMessage"));
 }

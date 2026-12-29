@@ -278,6 +278,8 @@ test("message authors remain the same DM recipients after rename and username re
   await approveDeletion(author);
   await request(author, "DELETE", "/api/me", 204, { confirmation: "DELETE renamed" });
   await request(reader, "GET", lookup + author.id, 404);
+  await request(other, "PATCH", history + "/" + message.message_id, 404, { content: "changed" });
+  await request(author, "PATCH", history + "/" + message.message_id, 401, { content: "changed" });
   const refreshed = await request(reader, "GET", history, 200);
   assert.equal(refreshed.find(row => row.message_id === message.message_id).author_user_id, null);
 });
@@ -314,6 +316,107 @@ test("PostgreSQL closing idle and checked-out connections leaves the pool usable
 
 const gifRoom = "/api/rooms/1/messages";
 const gifBody = { gif_slug: "fixture" };
+
+test("edits require a current login, the original author and the exact active room", async t => {
+  const author = await account(), peer = await account(), outsider = await account();
+  const room = await invite(author, peer);
+  await request(peer, "POST", "/api/dms/invitations/" + room + "/respond", 200,
+    { decision: "accepted" });
+  const history = "/api/rooms/" + room + "/messages";
+  const original = await request(author, "POST", history, 201, { content: "before" });
+  const path = history + "/" + original.message_id;
+  const edit = { content: "  after  " };
+  await request({}, "PATCH", path, 401, edit);
+  await request({ ...author, marker: "stale" }, "PATCH", path, 409, edit);
+  await request(author, "PATCH", path, 403, edit, { Origin: "https://other.invalid" });
+  await request(peer, "PATCH", path, 404, edit);
+  await request(outsider, "PATCH", path, 403, edit);
+  await request(author, "PATCH", gifRoom + "/" + original.message_id, 404, edit);
+  await request(author, "PATCH", history + "/9223372036854775808", 400, edit);
+  for (const body of [
+    {}, { content: "  " }, { content: 42 }, { content: "x".repeat(2001) },
+    { content: "bad\0text" }, { content: "\ud800" }, { ...edit, membership_id: peer.id },
+    { ...edit, gif_slug: "other" }, { ...edit, reply_to_message_id: original.message_id },
+    { ...edit, edited_at: null }, { ...edit, deleted_at: null },
+  ]) await request(author, "PATCH", path, 400, body);
+  await request(author, "PATCH", path, 413, { content: "x".repeat(17000) });
+  await request(author, "PATCH", path, 204, { content: " before " });
+  const [unmodified] = await request(peer, "GET", history, 200);
+  assert.equal(unmodified.edited_at, null);
+  assert.equal(unmodified.content, "before");
+
+  await request(peer, "POST", history, 201, { content: "reply", reply_to_message_id: original.message_id });
+  const client = socket(t, peer, room);
+  await event(client, "room:ready");
+  const changed = event(client, "messages:changed");
+  await request(author, "PATCH", path, 204, edit);
+  assert.deepEqual(await changed, []);
+  const [updated, reply] = await request(peer, "GET", history, 200);
+  assert.equal(updated.content, "after");
+  assert.ok(updated.edited_at);
+  assert.equal(updated.created_at, original.created_at);
+  assert.equal(updated.author_user_id, author.id);
+  assert.equal(reply.reply.content, updated.content);
+  assert.ok(reply.reply.edited_at);
+  assert.deepEqual(await request(peer, "GET", path + "/context", 200), [updated, reply]);
+  const hits = await request(peer, "GET", history + "/search?q=after", 200);
+  assert.equal(hits.items[0].edited_at, updated.edited_at);
+  const [older] = await request(peer, "GET", history + "?before=" + reply.message_id, 200);
+  assert.deepEqual(older, updated);
+  await request(author, "DELETE", path, 204);
+  await request(author, "PATCH", path, 404, edit);
+  const [deleted, quoted] = await request(peer, "GET", history, 200);
+  assert.equal(deleted.content, null);
+  assert.equal(deleted.edited_at, null);
+  assert.equal(quoted.reply.content, null);
+  await approveDeletion(author);
+  await request(author, "DELETE", "/api/me", 204, { confirmation: "DELETE " + author.name });
+  await request(peer, "PATCH", history + "/" + reply.message_id, 403, edit);
+});
+
+test("concurrent edits reject stale drafts and enforce request and sending limits", async () => {
+  const author = await account();
+  const saved = await request(author, "POST", gifRoom, 201, { content: "first" });
+  const path = gifRoom + "/" + saved.message_id;
+  const latest = async () => (await request(author, "GET", path + "/context", 200))
+    .find(row => row.message_id === saved.message_id);
+  const results = await Promise.all(["second", "third"].map(content =>
+    request(author, "PATCH", path, [204, 409], { content, expected_edited_at: null })));
+  assert.equal(results.filter(result => result?.error).length, 1);
+  const updated = await latest();
+  assert.ok(updated.edited_at);
+  const body = { content: "x".repeat(2000), expected_edited_at: updated.edited_at };
+  await request(author, "PATCH", path, 204, body);
+  const newest = await latest();
+  assert.equal(newest.content, body.content);
+  assert.notEqual(newest.edited_at, updated.edited_at);
+  assert.equal((await gifCounts(author)).reservations, 3);
+
+  const edit = { content: "blocked", expected_edited_at: newest.edited_at };
+  await pool.query("UPDATE user_send_limits SET blocked_until = now() + interval '1 minute' WHERE user_id = $1", [author.id]);
+  assert.equal((await request(author, "PATCH", path, 429, edit)).code, "SPAM_TIMEOUT");
+  await setCounter(author, "editMessage");
+  assert.equal((await request(author, "PATCH", path, 429, edit)).code, "REQUEST_LIMIT");
+  assert.deepEqual(await latest(), newest);
+});
+
+test("editing a GIF caption preserves the attachment and does not call the provider", async t => {
+  const tab = await account();
+  const provider = t.mock.method(globalThis, "fetch", verifiedGif);
+  const saved = await request(tab, "POST", gifRoom, 201, gifBody);
+  const path = gifRoom + "/" + saved.message_id;
+  await request(tab, "PATCH", path, 204, { content: "caption" });
+  const [captioned] = (await request(tab, "GET", gifRoom, 200)).slice(-1);
+  assert.equal(captioned.content, "caption");
+  await request(tab, "PATCH", path, 204, { content: "", expected_edited_at: captioned.edited_at });
+  const [cleared] = (await request(tab, "GET", gifRoom, 200)).slice(-1);
+  assert.equal(cleared.content, null);
+  assert.deepEqual(cleared.attachment, saved.attachment);
+  assert.equal(provider.mock.callCount(), 1);
+  await pool.query("UPDATE memberships SET membership_active = FALSE WHERE user_id = $1", [tab.id]);
+  await request(tab, "PATCH", path, 403, { content: "unavailable" });
+});
+
 
 function verifiedGif() {
   const gif = { type: "gif", slug: "fixture",
@@ -661,10 +764,18 @@ test("the runtime role cannot manage the schema, extend sessions or read the mig
     "SELECT * FROM schema_migrations",
     "SELECT * FROM terms_acceptances",
     "UPDATE auth_sessions SET expires_at = now() WHERE false",
+    "UPDATE messages SET membership_id = 1 WHERE false",
+    "UPDATE messages SET created_at = now() WHERE false",
     "UPDATE auth_accounts SET provider_user_id = '' WHERE false",
     "DELETE FROM users WHERE false",
   ]) {
     await assert.rejects(pool.query(sql), { code: "42501" });
+  }
+  await owner.query("GRANT UPDATE (membership_id) ON messages TO eloquence_runtime");
+  try {
+    await assert.rejects(assertDatabaseRole(pool, "eloquence_runtime"), { code: "DATABASE_ROLE_MISMATCH" });
+  } finally {
+    await owner.query("REVOKE UPDATE (membership_id) ON messages FROM eloquence_runtime");
   }
   await owner.query("GRANT SELECT ON schema_migrations TO eloquence_runtime");
   try {
@@ -674,7 +785,7 @@ test("the runtime role cannot manage the schema, extend sessions or read the mig
   }
   await assertDatabaseRole(pool, "eloquence_runtime");
   const { rows } = await owner.query("SELECT count(*)::int AS applied FROM schema_migrations");
-  assert.equal(rows[0].applied, 13);
+  assert.equal(rows[0].applied, 14);
 });
 
 test("production cookies require HTTPS and a trusted proxy, with a localhost exception", async t => {

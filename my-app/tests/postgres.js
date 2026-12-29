@@ -67,6 +67,11 @@ async function installPreviousVersion(db) {
       [name, createHash("sha256").update(sql).digest("hex")]);
   }
   await db.query("INSERT INTO users (username) VALUES ('preserved')");
+  await db.query(`
+    INSERT INTO rooms (name, type) VALUES ('General', 'general');
+    INSERT INTO memberships (user_id, room_id) SELECT user_id, room_id FROM users CROSS JOIN rooms;
+    INSERT INTO messages (membership_id, content) SELECT membership_id, 'old message' FROM memberships;
+  `);
   await db.query("CREATE TABLE unrelated(id int)");
   // Simulate accidental grants from a previous installation.
   await db.query("GRANT SELECT ON schema_migrations TO PUBLIC");
@@ -110,7 +115,9 @@ export async function initializeSchema() {
     run("upgrade_test");
     const result = await old.query(`
       SELECT username FROM users WHERE username = 'preserved'
-        AND (SELECT count(*) FROM schema_migrations) = 13
+        AND (SELECT count(*) FROM schema_migrations) = 14
+        AND EXISTS (SELECT FROM messages WHERE content = 'old message' AND edited_at IS NULL)
+        AND has_column_privilege('eloquence_runtime','messages','edited_at','UPDATE')
         AND (SELECT tableowner FROM pg_tables WHERE tablename = 'unrelated') = current_user
         AND (SELECT tableowner FROM pg_tables WHERE tablename = 'users') = 'eloquence_migrator'
         AND has_column_privilege('eloquence_runtime','auth_sessions','verification_hash','UPDATE')

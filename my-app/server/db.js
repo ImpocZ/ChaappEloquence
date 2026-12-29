@@ -40,6 +40,8 @@ export async function assertDatabaseRole(db, expected) {
         AND NOT has_table_privilege(to_regclass('public.schema_migrations'), 'DELETE, TRUNCATE')
         AND NOT has_column_privilege(to_regclass('public.auth_sessions'), 'expires_at', 'UPDATE')
         AND has_column_privilege(to_regclass('public.auth_sessions'), 'verification_hash', 'UPDATE')
+        AND has_column_privilege(to_regclass('public.messages'), 'edited_at', 'UPDATE')
+        AND NOT has_column_privilege(to_regclass('public.messages'), 'membership_id', 'UPDATE')
       ))
       AND has_schema_privilege('public', 'CREATE') = ($1 = 'eloquence_migrator')
       AS allowed

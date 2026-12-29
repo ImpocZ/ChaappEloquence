@@ -167,7 +167,7 @@ async function setupDatabase() {
       GRANT SELECT, INSERT ON memberships, messages, dm_invitations TO eloquence_runtime;
       GRANT UPDATE (username, avatar_url, deleted_at) ON users TO eloquence_runtime;
       GRANT UPDATE (membership_active, last_read_message_id) ON memberships TO eloquence_runtime;
-      GRANT UPDATE (content, deleted_at) ON messages TO eloquence_runtime;
+      GRANT UPDATE (content, deleted_at, edited_at) ON messages TO eloquence_runtime;
       GRANT UPDATE (status, responded_at, intro_message) ON dm_invitations TO eloquence_runtime;
       GRANT SELECT, INSERT, DELETE ON message_attachments TO eloquence_runtime;
       GRANT SELECT, INSERT (user_id, provider, provider_user_id), DELETE
