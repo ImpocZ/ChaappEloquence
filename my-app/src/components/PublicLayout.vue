@@ -34,10 +34,8 @@ function toggleTheme() {
           aria-label="Toggle light or dark mode"
           @click="toggleTheme"
         >
-          <ChatIcon name="moon" class="dark:hidden" /><ChatIcon
-            name="sun"
-            class="hidden dark:inline-block"
-          />
+          <ChatIcon name="moon" class="dark:hidden" />
+          <span class="hidden dark:flex"><ChatIcon name="sun" /></span>
         </button>
       </nav>
     </header>

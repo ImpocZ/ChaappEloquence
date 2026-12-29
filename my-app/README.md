@@ -1,10 +1,91 @@
 # Eloquence
 
+## Local setup
+
+Install Docker Desktop or Docker Engine with the Compose plugin and start Docker.
+Docker builds the Vue frontend, runs the Node.js server and sets up PostgreSQL 17.
+You can skip installing Node.js and PostgreSQL on your computer.
+
+### 1. Get the project
+
+If you downloaded a ZIP, extract it and open a terminal in the extracted folder.
+To clone the repository instead, run these commands first.
+
+```sh
+git clone https://github.com/ImpocZ/ChaappEloquence.git
+cd ChaappEloquence
+```
+
+Run the remaining commands from `my-app`. **Only copy the template on first setup.**
+If you already have `server/.env`, keep it and skip to [rebuilding](#rebuild-after-changes).
+
+```sh
+cd my-app
+docker compose version
+cp server/.env.example server/.env
+```
+
+### 2. Configure sign-in and secrets
+
+Edit `server/.env` and keep it out of Git. The template uses
+`FRONTEND_ORIGIN=http://localhost:3001`. Register these exact callback URLs
+with the providers and paste each app's credentials into the matching fields.
+
+| Provider | Callback or redirect URI | Fields in `server/.env` |
+| --- | --- | --- |
+| [GitHub OAuth app](https://github.com/settings/applications/new) | `http://localhost:3001/callback` | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
+| [Google OAuth client](https://console.cloud.google.com/apis/credentials) of type Web application | `http://localhost:3001/auth/google/callback` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+
+Set `GIF_API_KEY` to your [KLIPY API key](https://docs.klipy.com/getting-started).
+For a fresh database, generate five different random values and assign one each
+to `PGPASSWORD`, `MIGRATION_PASSWORD`, `RUNTIME_PASSWORD`, `SECRET_KEY1` and
+`SECRET_KEY2`. For example, run this command five times if you have OpenSSL.
+
+```sh
+openssl rand -hex 32
+```
+
+Keep these values across rebuilds. Compose sets the database host, port, name
+and login for each service. Leave `TRUSTED_PROXIES` empty for localhost.
+
+### 3. Start and verify
+
+```sh
+docker compose --env-file server/.env config --quiet
+docker compose --env-file server/.env up -d --build
+docker compose --env-file server/.env ps -a
+```
+
+Expect `db` to be healthy, `backend` to be running and both `provision` and
+`setup` to exit with code 0. Setup creates the tables and general rooms
+automatically. Open [Eloquence](http://localhost:3001) and sign in.
+
+## Rebuild after changes
+
+From `my-app`, run the following after editing Vue files, public assets or server
+code. The backend image includes the compiled frontend.
+
+```sh
+docker compose --env-file server/.env up -d --build
+docker compose --env-file server/.env ps -a
+```
+
+If startup fails, check the service logs.
+
+```sh
+docker compose --env-file server/.env logs --tail=100 db provision setup backend
+```
+
+To stop the stack and keep your database, run the following. Adding `-v`
+would delete the database volume.
+
+```sh
+docker compose --env-file server/.env down
+```
+
 ## Docker Compose
 
-Run `docker compose --env-file .env up --build` from `my-app` with a modern
-Docker Compose plugin. If your local configuration lives in `server/.env`,
-use that path for `--env-file`. Keep the file private and out of Git.
+If you use `.env` in `my-app`, replace `server/.env` with `.env` in the commands above.
 Local builds use the working tree for both setup and backend. To run a
 published release instead, set `ELOQUENCE_IMAGE` to a matching image digest
 and use `docker compose --env-file .env up --no-build --pull always`.

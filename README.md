@@ -1,5 +1,20 @@
 # ChaappEloquence - Maturitní projekt
 
+## Spuštění aplikace
+
+Při prvním spuštění postupujte podle [návodu k instalaci a nastavení přihlášení](my-app/README.md#local-setup).
+Docker Compose sestaví aplikaci a připraví databázi PostgreSQL.
+
+Pokud už máte nastavený soubor `my-app/server/.env`, spusťte po změnách z kořenové složky projektu tyto příkazy.
+
+```sh
+cd my-app
+docker compose --env-file server/.env up -d --build
+docker compose --env-file server/.env ps -a
+```
+
+Aplikaci otevřete na [http://localhost:3001](http://localhost:3001).
+
 Odkaz na diagram databáze
 https://dbdiagram.io/d/ChattingApp-6ada61e3f65bbc60f608cffb
 
