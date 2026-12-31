@@ -1,0 +1,129 @@
+# Observed nginx peer. Recheck after controller changes and update both
+# this rule and TRUSTED_PROXIES. Prefer verified controller labels when available.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: eloquence-ingress
+  namespace: ${APP_NAMESPACE}
+spec:
+  podSelector:
+    matchLabels:
+      app: eloquence
+      component: server
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: ${INGRESS_IP}/32
+      ports:
+        - protocol: TCP
+          port: 3001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eloquence
+  namespace: ${APP_NAMESPACE}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: eloquence
+      component: server
+  template:
+    metadata:
+      labels:
+        app: eloquence
+        component: server
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: eloquence
+          # Apply pending migrations before redeploying a schema-changing release.
+          image: ghcr.io/impocz/chaappeloquence:latest
+          imagePullPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 3001
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          env:
+            - name: PORT
+              value: "3001"
+            - name: TRUSTED_PROXIES
+              value: "${INGRESS_IP}"
+            - name: FRONTEND_ORIGIN
+              value: "https://${APP_HOST}"
+            - name: GITHUB_CALLBACK_URL
+              value: "https://${APP_HOST}/callback"
+            - name: GOOGLE_CALLBACK_URL
+              value: "https://${APP_HOST}/auth/google/callback"
+            - name: PGHOST
+              value: "db"
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: "chatting_app"
+            - name: PGUSER
+              value: "eloquence_runtime"
+            - name: PGPASSWORD_FILE
+              value: "/run/secrets/db/password"
+            - name: GITHUB_CLIENT_SECRET_FILE
+              value: "/run/secrets/app/GITHUB_CLIENT_SECRET"
+            - name: GOOGLE_CLIENT_SECRET_FILE
+              value: "/run/secrets/app/GOOGLE_CLIENT_SECRET"
+            - name: GIF_API_KEY_FILE
+              value: "/run/secrets/app/GIF_API_KEY"
+            - name: SECRET_KEY1_FILE
+              value: "/run/secrets/app/SECRET_KEY1"
+            - name: SECRET_KEY2_FILE
+              value: "/run/secrets/app/SECRET_KEY2"
+            - name: GITHUB_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: eloquence-secrets
+                  key: GITHUB_CLIENT_ID
+            - name: GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: eloquence-secrets
+                  key: GOOGLE_CLIENT_ID
+          volumeMounts:
+            - name: db
+              mountPath: /run/secrets/db
+              readOnly: true
+            - name: app
+              mountPath: /run/secrets/app
+              readOnly: true
+      volumes:
+        - name: db
+          secret:
+            secretName: postgres-runtime
+            defaultMode: 288 # 0440
+        - name: app
+          secret:
+            secretName: eloquence-secrets
+            defaultMode: 288 # 0440

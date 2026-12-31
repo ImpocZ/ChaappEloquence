@@ -1,0 +1,71 @@
+# Temporary check only, before deploying Eloquence. The Service selects this pod.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: eloquence-ingress-check
+  namespace: ${APP_NAMESPACE}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: eloquence
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: check
+          image: ghcr.io/impocz/chaappeloquence@sha256:8260532c7b5badd557cb1747fca554d1a3648a6610aeebd526c70ec363d7616b
+          command: ["node", "--input-type=module", "-e"]
+          args:
+            - |
+              import { createServer } from 'node:http';
+              let checks = 0;
+              const server = createServer((req, res) => {
+                res.setHeader('Cache-Control', 'no-store');
+                res.setHeader('Content-Type', 'text/plain');
+                if (req.method !== 'GET' || req.url !== '/ingress-check' ||
+                    req.headers.host !== '${APP_HOST}') {
+                  res.writeHead(404).end();
+                  return;
+                }
+                const peer = req.socket.remoteAddress;
+                const proto = req.headers['x-forwarded-proto'];
+                const scheme = ['https', 'http'].includes(proto) ? proto : 'missing or unexpected';
+                console.log(JSON.stringify({check: ++checks, peer, scheme}));
+                res.end('Ingress check recorded.');
+                if (checks === 1) setTimeout(stop, 90000).unref();
+              });
+              function stop() {
+                server.close();
+                server.closeAllConnections();
+                clearTimeout(expiry);
+              }
+              const expiry = setTimeout(stop, 720000);
+              server.listen(3001, '0.0.0.0', () => console.log('Ready for ingress checks.'));
+          ports:
+            - containerPort: 3001
+          readinessProbe:
+            tcpSocket:
+              port: 3001
+            periodSeconds: 2
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi

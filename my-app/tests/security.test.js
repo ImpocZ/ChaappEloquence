@@ -583,6 +583,16 @@ test("HTTP headers cover unauthenticated responses, local sockets and HTTPS depl
   assert.equal(headers["Strict-Transport-Security"], "max-age=31536000");
 });
 
+test("only the documentation PDF allows same-origin framing", async () => {
+  for (const path of ["/eloquence-dokumentace.pdf", "/about", "/other.pdf"]) {
+    const { headers } = await localFetch(base + path, { method: "HEAD" });
+    const documentation = path === "/eloquence-dokumentace.pdf";
+    assert.equal(headers.get("x-frame-options"), documentation ? "SAMEORIGIN" : "DENY");
+    assert.match(headers.get("content-security-policy"),
+      documentation ? /frame-ancestors 'self'/ : /frame-ancestors 'none'/);
+  }
+});
+
 test("parser failures and unknown endpoints return safe JSON without the request or stack trace", async () => {
   for (const [body, status, message] of [
     ['{"private-example":', 400, "Invalid request."],

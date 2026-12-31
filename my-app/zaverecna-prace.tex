@@ -1,16 +1,18 @@
 
 % Šablona pro psaní závěrečné studijní práce
 % Autor původní šablony: Jakub Dokulil (kubadokulil99@gmail.com)
-% Překlad: latexmk -pdf dokumentace-chaapp.tex
+% Překlad: latexmk -pdf eloquence-dokumentace.tex
 \documentclass[12pt,a4paper,twoside,openright]{report}
 
 \usepackage{cmap}
 \usepackage[T1]{fontenc}
-\usepackage{mathptmx}
-\usepackage{helvet}
+\IfFileExists{tgtermes.sty}{%
+  \usepackage{tgtermes,tgheros,tgcursor}
+}{%
+  \usepackage{mathptmx,helvet,courier}
+}
 \usepackage{babel}
 \babelprovide[import,main]{czech}
-\babelprovide[import]{english}
 
 \usepackage[top=2.5cm,bottom=2.5cm,inner=3.5cm,outer=1.5cm]{geometry}
 \usepackage{graphicx}
@@ -18,6 +20,14 @@
 \usepackage{titlesec}
 \usepackage{tocloft}
 \usepackage{emptypage}
+\usepackage{array,microtype}
+\usepackage{xurl}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\setlength{\emergencystretch}{2em}
+\raggedbottom
+\newcommand{\soubor}[1]{{\footnotesize\nolinkurl{#1}}}
+
 \usepackage[hidelinks]{hyperref}
 
 \linespread{1.25}
@@ -30,16 +40,20 @@
 \titleformat{\chapter}[block]{\normalfont\bfseries\LARGE}{\thechapter}{10pt}{}
 \titleformat{\section}[block]{\normalfont\bfseries\Large}{\thesection}{10pt}{}
 
-% Údaje k doplnění nebo ověření před odevzdáním.
+\titlespacing*{\chapter}{0pt}{16pt}{22pt}
+\titlespacing*{\section}{0pt}{14pt}{6pt}
+\titlespacing*{\subsection}{0pt}{10pt}{4pt}
+
+% Údaje k~doplnění nebo ověření před odevzdáním.
 \newcommand{\nazevPrace}{ChaApp -- Webová chatovací aplikace}
-\newcommand{\jmenoAutora}{Šenk Radim}
+\newcommand{\jmenoAutora}{Radim Šenk}
 \newcommand{\skola}{Střední škola průmyslová a umělecká, Opava}
 \newcommand{\kodOboru}{18-20-M/01}
 \newcommand{\obor}{Informační technologie}
 \newcommand{\zamereni}{se zaměřením na počítačové sítě a programování}
 \newcommand{\trida}{IT4}
 \newcommand{\skolniRok}{2026/2027}
-\newcommand{\datumOdevzdani}{[Datum odevzdání]}
+\newcommand{\datumOdevzdani}{\makebox[3.5cm]{\dotfill}}
 
 \hypersetup{
   pdftitle={\nazevPrace},
@@ -58,7 +72,7 @@
 \pagestyle{empty}
 \thispagestyle{empty}
 
-% Obrázky se vloží automaticky, pokud jsou soubory v adresáři image/.
+% Obrázky se vloží automaticky, pokud jsou soubory v~adresáři image/.
 \begin{center}
   \sffamily
   \IfFileExists{image/logo-skoly.png}{%
@@ -91,48 +105,46 @@
 
 \cleardoublepage
 
-\noindent{\large\bfseries Poděkování}\par
-% Nepovinné. Doplňte text nebo odstraňte nadpis.
-
-\vfill
-
 \noindent{\large\bfseries Prohlášení}\par
 \noindent Prohlašuji, že jsem závěrečnou práci vypracoval samostatně a uvedl
 veškeré použité informační zdroje.
 
-\noindent Souhlasím, aby tato studijní práce byla použita k výukovým
-a prezentačním účelům na Střední průmyslové a umělecké škole v Opavě,
+\noindent Souhlasím, aby tato studijní práce byla použita k~výukovým
+a prezentačním účelům na Střední průmyslové a umělecké škole v~Opavě,
 Praskova 399/8.
 
 \vspace{2em}
-\noindent V Opavě \datumOdevzdani\hfill
+\noindent V~Opavě \datumOdevzdani\hfill
 \begin{tabular}[t]{@{}p{5cm}@{}}
   \dotfill \\
   Podpis autora
 \end{tabular}
 
-\cleardoublepage
+\clearpage
 
 \noindent{\Large\bfseries Abstrakt}\par
-% Český abstrakt.
+Eloquence je webová chatovací aplikace, ve které se uživatelé mohou seznámit
+ve třech společných místnostech. Pokud chtějí pokračovat v~rozhovoru
+ve dvou, mohou si poslat pozvánku. Jejím přijetím se oběma zpřístupní
+soukromá konverzace. Uživatelé mohou odpovídat na konkrétní zprávy,
+vyhledávat v~historii a~přikládat animace GIF. V~podporovaných
+prohlížečích mohou zprávu také nadiktovat.
+
+Práce popisuje návrh rozhraní ve Vue, zpracování zpráv na serveru
+v~prostředí Node.js a~ukládání dat v~PostgreSQL. Na příkladu odeslání
+zprávy vysvětluje, jak klient získává data přes HTTP a~jak ho server
+prostřednictvím Socket.IO upozorňuje na změny. Součástí práce jsou
+výsledky testů, návod k~místnímu spuštění pomocí Docker Compose
+a~postup přípravy školního nasazení v~Kubernetes.
 
 \vspace{1em}
 \noindent{\large\bfseries Klíčová slova}\par
-% Česká klíčová slova.
+webová aplikace, chat, soukromé zprávy, komunikace v~reálném čase,
+mobilní rozhraní, Vue, PostgreSQL
 
-\vspace{2em}
-\begin{otherlanguage}{english}
-  \noindent{\Large\bfseries Abstract}\par
-  % English abstract.
-
-  \vspace{1em}
-  \noindent{\large\bfseries Keywords}\par
-  % English keywords.
-\end{otherlanguage}
-
-\cleardoublepage
+\clearpage
 {%
-  \linespread{1}\selectfont
+  \linespread{1}\small\selectfont
   \setlength{\parskip}{0pt}
   \tableofcontents
   \clearpage
@@ -143,93 +155,706 @@ Praskova 399/8.
 \pagenumbering{arabic}
 \pagestyle{plain}
 
-\kapitolaBezCisla{Úvod}
 
-\chapter{Cíl práce a požadavky}
+\kapitolaBezCisla{Úvod}
+Ve druhém ročníku jsem vytvořil jednoduchý chat v~JavaScriptu. Měl
+jedinou místnost, do které se mohl kdokoli anonymně připojit a~začít
+psát. Když jsem si vybíral téma maturitní práce, chtěl jsem na tento
+pokus navázat. Zajímalo mě hlavně to, jak by spolu mohli zůstat
+v~kontaktu lidé, kteří se náhodou potkali v~jedné diskusi.
+
+Proto jsem se rozhodl soustředit společnou diskusi do několika velkých
+místností. Nový uživatel se může hned po registraci zapojit do diskuse
+o~tématu, které ho zaujalo, i~když v~aplikaci ještě nikoho nezná.
+Pokud si s~někým porozumí, může přímo u~jeho zprávy otevřít nabídku
+a~pozvat ho k~soukromému rozhovoru. O~přijetí pozvánky rozhoduje
+oslovený uživatel.
+
+Původně jsem počítal také s~tím, že si účastníci společné diskuse
+založí vlastní místnost a~budou si v~ní dál psát jako skupina.
+Tuto část jsem do termínu nedokončil. Soukromá konverzace je proto
+v~současné verzi určena vždy dvojici uživatelů.
+
+Při návrhu rozhraní jsem vycházel i~z~toho, jak se zprávy píší na
+telefonu. Obrazovková klávesnice zabírá při psaní velkou část
+displeje. Chtěl jsem, aby uživatel při psaní odpovědi stále viděl
+část rozhovoru a~dosáhl na tlačítko pro odeslání.
+
+Původní název projektu je ChaApp. V~uživatelském rozhraní a~v~dalším
+textu používám název Eloquence.
+
+\chapter{Cíl práce a~požadavky}
 \section{Cíl práce}
+Cílem bylo vytvořit webovou aplikaci, ve které se nový uživatel po
+přihlášení může zapojit do společné diskuse a~navázat soukromý kontakt.
+O~zahájení soukromého rozhovoru rozhoduje příjemce pozvánky. Po návratu
+do aplikace má uživatel k~dispozici historii svých konverzací.
+
 \section{Funkční požadavky}
-\section{Nefunkční požadavky}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item Uživatel se přihlásí přes GitHub nebo Google, zvolí si jedinečné
+  jméno a~může oba způsoby přihlášení propojit s~jedním účtem.
+  \item Po registraci získá přístup do tří společných místností. Může
+  vyhledat jiného uživatele a~poslat mu pozvánku k~soukromému rozhovoru.
+  Příjemce může pozvánku přijmout nebo odmítnout.
+  \item Uživatel může odeslat text nebo animaci GIF, odpovědět na zprávu,
+  upravit či smazat vlastní zprávu a~přeposlat zprávu do povolené místnosti.
+  \item V~otevřené konverzaci se nové zprávy zobrazí automaticky
+  bez ručního obnovení stránky.
+  \item Uživatel může načíst starší zprávy, vyhledat text a~zobrazit
+  okolí nalezené zprávy. V~seznamu soukromých rozhovorů vidí,
+  ve kterých má nepřečtené zprávy.
+  \item V~podporovaném prohlížeči může uživatel zprávu nadiktovat
+  a~před odesláním její text upravit.
+\end{itemize}
+
+\section{Požadavky na kvalitu aplikace}
+\textbf{Soukromí zpráv.} K~soukromému rozhovoru mají přístup pouze
+jeho dva účastníci. Server ověřuje členství při načítání zpráv
+i~při připojení ke konverzaci přes Socket.IO.
+
+\noindent\textbf{Použitelnost na telefonu.} I~s~otevřenou klávesnicí
+uživatel vidí rozepsanou zprávu a~může ji rovnou odeslat.
+
+\noindent\textbf{Zachování dat při aktualizaci.} Po změně struktury
+databáze se uživatel může přihlásit ke stejnému účtu. Ve svých místnostech
+najde i~zprávy odeslané před aktualizací.
 
 \chapter{Použité technologie}
+\section{Vue a~JavaScript}
+Rozhraní prvního chatu jsem psal v~čistém JavaScriptu. U~Eloquence
+jsem chtěl použít framework, který mi usnadní práci s~více částmi
+rozhraní. Práce s~Vue mi připadala jednodušší než práce s~Reactem.
+Ve Vue~3 jsem mohl dál používat JavaScript a~rozdělit rozhraní na
+komponenty. Například po změně seznamu zpráv Vue aktualizuje příslušnou
+část konverzace. Přechody mezi stránkami řídí Vue Router. K~sestavení
+klienta používám Vite a~k~úpravě vzhledu Tailwind CSS.~\cite{vue,vite,tailwind}
 
-\section{Vue a JavaScript}
-
-Vue je framework pro tvorbu uživatelských rozhraní webových aplikací.
-Rozhraní se ve Vue skládá z komponent, které lze vyvíjet samostatně
-a opakovaně používat. V aplikaci ChaApp se komponenty používají například
-pro seznam chatovacích místností, zobrazení konverzace a formulář pro
-odeslání zprávy. Vue využívá reaktivitu, díky které se při změně dat
-aktualizují příslušné části rozhraní. Po přijetí nové zprávy se tak
-konverzace aktualizuje bez opětovného načtení stránky.
-
-JavaScript je programovací jazyk použitý v klientské i serverové části
-aplikace. Na straně klienta zajišťuje například zpracování uživatelských
-akcí a komunikaci se serverem. Na straně serveru se používá ke zpracování
-požadavků a práci s daty. Aplikace je napsána přímo v JavaScriptu
-bez použití TypeScriptu.
-
-\section{Node.js a Socket.IO}
-
-Node.js je běhové prostředí, které umožňuje spouštět JavaScript mimo
-webový prohlížeč. V aplikaci ChaApp v něm běží serverová část, která
-zpracovává požadavky klientů a komunikuje s databází. Asynchronní
-zpracování umožňuje serveru obsluhovat další požadavky, zatímco čeká
-například na výsledek databázového dotazu.
-
-Socket.IO je knihovna pro obousměrnou komunikaci mezi klientem
-a serverem v~reálném čase. Komunikace je založena na událostech.
-Klient může odeslat událost při odesílání zprávy a server může připojeným
-klientům oznámit, že v~dané konverzaci přibyla nová zpráva. Zpráva se tak
-může zobrazit ostatním účastníkům bez pravidelného dotazování serveru.
-Socket.IO slouží k~doručování událostí, zatímco historie konverzací
-se ukládá do databáze.
+\section{Node.js a~Socket.IO}
+Při výběru serverového prostředí jsem dal přednost práci v~JavaScriptu
+s~Node.js před vývojem v~Pythonu s~frameworkem Django. Server běží
+v~prostředí Node.js~24 a~požadavky HTTP zpracovává Express~5.
+S~knihovnou Socket.IO jsem pracoval už ve druhém ročníku. V~Eloquence tuto
+knihovnu používám k~oznamování změn v~místnostech, pozvánkách
+a~dostupnosti kontaktů.~\cite{node,express,socket}
 
 \section{PostgreSQL}
+Pro ukládání historie jsem zvolil PostgreSQL~17. Hledal jsem
+osvědčenou relační databázi, která zvládne souběžné čtení a~zápis zpráv
+během živé diskuse. Cizí klíče propojují zprávy s~jejich autory
+a~místnostmi. Při přijetí pozvánky server v~jedné transakci
+aktivuje obě členství a~uloží úvodní zprávu. Server
+předává parametry dotazů prostřednictvím knihovny \texttt{pg}.~\cite{postgres,pg}
 
-PostgreSQL je otevřený relační databázový systém, který používá jazyk SQL.
-V aplikaci ChaApp slouží k~trvalému ukládání uživatelů, chatovacích
-místností, členství a zpráv. Členství propojuje uživatele s~místností.
-Každá zpráva odkazuje na členství svého autora, z~něhož lze určit
-odesílatele i~místnost, do které zpráva patří.
-
-Vztahy mezi tabulkami jsou vyjádřeny cizími klíči. Databáze tak může
-například zajistit, že zpráva odkazuje na existující členství.
-Unikátní omezení zároveň brání tomu, aby pro stejnou dvojici uživatele
-a~místnosti vzniklo více záznamů o~členství.
-\section{Docker a Docker Compose}
+\section{Docker a~Docker Compose}
+Docker slouží k~sestavení obrazu aplikace s~klientem a~serverem.
+Docker Compose určuje konfiguraci databáze, přípravných služeb a~serveru
+i~pořadí jejich spouštění. Data z~databáze PostgreSQL se ukládají
+do trvalého svazku.~\cite{compose}
 
 \chapter{Návrh aplikace}
 \section{Architektura aplikace}
+Server v~Node.js poskytuje sestavené soubory klienta a~aplikační rozhraní
+na portu 3001. Klient načítá historii a~odesílá zprávy pomocí HTTP.
+Přes Socket.IO dostává oznámení o~změnách v~konverzaci nebo v~seznamu
+pozvánek. Poté si vyžádá aktuální data. K~databázi přistupuje server,
+který komunikuje také s~poskytovateli přihlášení a~se službou KLIPY
+(viz obrázek~\ref{fig:architektura}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\sffamily\small,
+  box/.style={draw,rounded corners=2pt,align=center,minimum width=3.1cm,
+    minimum height=1.25cm,fill=black!4},
+  link/.style={{Stealth[length=2mm]}-{Stealth[length=2mm]},semithick}]
+  \node[box] (client) at (0,0) {Prohlížeč\\Vue};
+  \node[box] (server) at (6,0) {Server Node.js\\Express a Socket.IO};
+  \node[box] (database) at (11.4,0) {Databáze\\PostgreSQL};
+  \node[box] (login) at (3.4,-2.5) {Přihlášení\\GitHub a Google};
+  \node[box] (gif) at (8.6,-2.5) {Vyhledávání animací GIF\\KLIPY};
+  \draw[link] (client) -- node[above]{HTTP} node[below]{Socket.IO} (server);
+  \draw[link] (server) -- node[above]{SQL} (database);
+  \draw[link] (server.south) -- (login.north);
+  \draw[link] (server.south) -- (gif.north);
+\end{tikzpicture}
+\caption{Hlavní části aplikace a~služby využívané serverem}
+\label{fig:architektura}
+\end{figure}
 \section{Datový model}
-\section{Návrh uživatelského rozhraní}
+Tabulka \texttt{rooms} obsahuje společné i~soukromé místnosti.
+Hodnota \texttt{general} označuje společnou místnost a~hodnota
+\texttt{dm} soukromý rozhovor dvou uživatelů. Tabulka \texttt{memberships}
+propojuje uživatele s~místnostmi. Každý uživatel může mít v~dané
+místnosti pouze jedno členství. Zpráva odkazuje na členství autora,
+podle kterého lze určit odesílatele i~místnost. Server ověřuje,
+zda je členství aktivní. I~po jeho deaktivaci zůstává vazba na starší
+zprávy zachována.
+
+Odpověď odkazuje na jinou zprávu ve stejné místnosti. Ke zprávě lze
+uložit nejvýše jednu přílohu. Ke stejnému účtu lze přiřadit více
+přihlašovacích identit. Každou z~nich jednoznačně určuje kombinace
+poskytovatele a~identifikátoru uživatele u~této služby. Soukromá pozvánka odkazuje na oba uživatele
+a~na připravenou konverzaci (viz obrázek~\ref{fig:model}).
+
+\clearpage
+\begin{figure}[!ht]
+\centering
+\begin{tikzpicture}[font=\sffamily\small,
+  entity/.style={draw,rounded corners=2pt,fill=black!4,align=center,
+    minimum width=3.6cm,minimum height=1.2cm},
+  rel/.style={semithick}]
+  \node[entity] (u) at (0,0) {Uživatel\\\texttt{users}};
+  \node[entity] (m) at (5.4,0) {Členství\\\texttt{memberships}};
+  \node[entity] (r) at (10.8,0) {Místnost\\\texttt{rooms}};
+  \node[entity] (a) at (0,-2.6) {Přihlášení u~služby\\\texttt{auth\_accounts}};
+  \node[entity] (z) at (5.4,-2.6) {Zpráva\\\texttt{messages}};
+  \node[entity] (i) at (10.8,-2.6) {Pozvánka\\\texttt{dm\_invitations}};
+  \node[entity] (p) at (5.4,-5.2) {Příloha\\\texttt{message\_attachments}};
+  \draw[rel] (u) -- node[above]{1 : N} (m);
+  \draw[rel] (m) -- node[above]{N : 1} (r);
+  \draw[rel] (u) -- node[right]{1 : N} (a);
+  \draw[rel] (m) -- node[right]{1 : N} (z);
+  \draw[rel] (r) -- node[right]{1 : 0 až 1} (i);
+  \draw[rel] (z) -- node[right]{1 : 0 až 1} (p);
+\end{tikzpicture}
+\caption[Vybrané vazby mezi tabulkami]{Vybrané vazby mezi tabulkami. Vodorovné vztahy se čtou zleva
+doprava, svislé shora dolů. Písmeno N označuje více možných záznamů.}
+\label{fig:model}
+\end{figure}
+\subsection{Vývoj databázového schématu}
+Na výchozí schéma v~souboru \soubor{ChattingApp.sql} navazuje
+13~číslovaných migrací. Skript \soubor{server/setupDatabase.js} ověří
+názvy a~kontrolní součty provedených migrací a~spustí zbývající
+migrace v~číselném pořadí. Souběžnému spuštění brání databázový zámek.
+
+Migrace č.~13 například přidává ke zprávě čas poslední úpravy
+\texttt{edited\_at}. U~starších zpráv zůstane hodnota prázdná. Označení
+úpravy se u~nich objeví až poté, co autor poprvé změní text.
+
+\section{Uživatelské rozhraní}
+Na telefonu zabírá většinu obrazovky otevřená konverzace. Uživatel
+přepíná mezi seznamem společných místností a~seznamem soukromých
+rozhovorů. Na široké obrazovce jsou oba seznamy viditelné současně.
+Nabídku akcí na telefonu uživatel otevře podržením prstu na zprávě.
+Může si zvolit světlý či tmavý vzhled nebo převzít nastavení systému.
+Aplikace ukládá tuto volbu i~údaj o~poslední otevřené místnosti
+do úložiště prohlížeče.
+
+\subsection{Psaní s~obrazovkovou klávesnicí}
+Klient sleduje rozměry viditelné části stránky pomocí rozhraní
+\texttt{VisualViewport}.~\cite{viewport} Pokud je textové pole aktivní
+a~výška stránky klesne o~více než 120~pixelů, aplikace zmenší záhlaví,
+mezery a~náhledy příloh. Pole roste s~délkou textu. Jeho maximální
+výška se vypočítá jako 22~procent dostupné výšky a~omezí se na rozmezí
+48 až 192~pixelů. Delší text lze posouvat uvnitř pole.
 
 \chapter{Implementace}
-\section{Přihlášení a správa relací}
-\section{Chatovací místnosti a soukromé konverzace}
-\section{Zprávy a komunikace v reálném čase}
-\section{GIF přílohy}
-\section{Převod řeči na text}
+\section{Přihlášení a~správa účtu}
+Uživatel se přihlašuje přes GitHub nebo Google. Server zahájí
+přihlašování a~po návratu uživatele ověří platnost požadavku. Pro GitHub používá OAuth~2.0
+s~rozšířením PKCE, pro Google OpenID Connect.~\cite{github,google}
+Při registraci v~jedné transakci uloží účet, souhlas s~podmínkami,
+přihlašovací identitu a~členství ve výchozích místnostech. Uživatel
+si poté zvolí jméno o~délce nejvýše 30~znaků. Jedinečnost jména se ověřuje bez
+rozlišení velikosti písmen.
+
+Prohlížeč dostane podepsaný soubor cookie s~náhodným identifikátorem
+relace. V~tabulce \texttt{auth\_sessions} se ukládá jeho otisk a~čas
+vypršení relace. Relace platí jednu hodinu.
+Při odhlášení server zneplatní relaci a~ukončí příslušná spojení. Klient si při
+načtení profilu zapamatuje značku relace. Pokud se na jiné kartě změní
+přihlášený účet, server podle značky odmítne požadavek ze staré karty.
+
+Připojení dalšího poskytovatele i~odstranění účtu vyžadují opětovné
+ověření identity. Při odstranění účtu server zruší přihlašovací vazby a~relace,
+změní zobrazované jméno a~deaktivuje členství. Druhý účastník si může
+dřívější soukromý rozhovor zobrazit v~archivu.
+
+\section{Společné místnosti a~soukromé pozvánky}
+Při přípravě databáze vzniknou místnosti \emph{General} pro obecnou
+diskusi, \emph{Tech} pro technická témata a~\emph{Off-topic} pro ostatní
+rozhovory. Všichni zaregistrovaní uživatelé jsou jejich členy. Příjemce
+pozvánky lze vybrat přímo u~jeho zprávy nebo vyhledat podle jména. Pozvánka se váže na stálý identifikátor uživatele.
+
+Server zamyká záznamy obou uživatelů v~pořadí podle jejich
+identifikátorů. Poté zjistí, zda už pro dvojici existuje pozvánka.
+Pokud se oba pozvou zároveň, server při zpracování druhého požadavku
+najde záznam vytvořený při zpracování prvního.
+
+S~novou pozvánkou server vytvoří místnost a~dvě neaktivní členství.
+Po přijetí pozvánky obě členství aktivuje a~případný úvodní text
+uloží jako první zprávu. Opakované potvrzení zprávu nevytvoří znovu.
+Při odmítnutí zůstane místnost nepřístupná a~stejná dvojice další
+pozvánku v~této verzi vytvořit nemůže.
+
+\clearpage
+\section{Od odeslání zprávy k~jejímu zobrazení}
+Klient udržuje dvě spojení přes Socket.IO. Komponenta
+\soubor{ChatRoom.vue} sleduje změny pozvánek, seznamu místností
+a~dostupnosti kontaktů. Komponenta \soubor{RoomConversation.vue}
+odebírá události otevřené konverzace. Při přechodu z~místnosti
+\emph{General} do místnosti \emph{Tech} se změní odběr zpráv.
+Klient přitom dál přijímá oznámení o~nových pozvánkách.
+
+\subsection{Odeslání a~přijetí odpovědi}
+Dva uživatelé mají otevřenou stejnou místnost. První odešle odpověď
+na zprávu druhého. Následující postup ukazuje, kdy se odpověď uloží
+a~jak se dostane do prohlížeče příjemce.
+
+\begin{enumerate}
+  \setlength{\itemsep}{2pt}
+  \item Klient pošle požadavek \texttt{POST}\enspace\soubor{/api/rooms/:roomId/messages}.
+  V~adrese je identifikátor místnosti, v~těle požadavku text
+  a~identifikátor zprávy, na kterou uživatel odpovídá.
+  \item Server ověří platnost relace a~aktivní členství uživatele.
+  Zkontroluje, zda text nepřesahuje 2\,000~znaků a~zda je původní zpráva
+  dostupná ve stejné místnosti.
+  \item Do tabulky \texttt{messages} uloží obsah, odkaz na členství
+  autora a~odkaz na původní zprávu. Po potvrzení transakce vyšle do
+  místnosti událost \texttt{messages:changed}.
+  \item Událost oznamuje změnu a~neobsahuje text zprávy. Druhý
+  klient si přes HTTP vyžádá aktuální zprávy. Po kontrole přístupu
+  je server vrátí a~Vue aktualizuje zobrazenou konverzaci.
+\end{enumerate}
+
+Pořadí posledních dvou kroků je důležité. Pokud by server ohlásil
+změnu před potvrzením transakce, mohl by druhý klient získat historii,
+ve které odpověď ještě chybí.
+
+\subsection{Obnovení spojení}
+Při opětovném připojení k~místnosti server zkontroluje oprávnění
+a~potvrdí připojení událostí \texttt{room:ready}. Klient znovu načte
+historii. Tím získá i~zprávy odeslané během výpadku spojení.
+
+\clearpage
+\section{Historie a~nepřečtené zprávy}
+Při otevření místnosti klient načte až 30~nejnovějších zpráv. Při
+posunu k~začátku seznamu odešle v~parametru \texttt{before} identifikátor
+nejstarší zobrazené zprávy. Server vrátí až 50~zpráv, které jí
+předcházejí. Nové příspěvky na konci konverzace proto neposunou hranici,
+od které se načítá starší historie.
+
+Vyhledávání porovnává zadaný text se zprávami v~otevřené místnosti
+bez rozlišení velikosti písmen. Uživatel dostane nejvýše 50~výsledků.
+Výběrem výsledku se přesune k~nalezené zprávě a~uvidí i~okolní diskusi.
+Příchozí zpráva ho při čtení tohoto úseku nepřesune na konec.
+K~aktuálním zprávám se může vrátit tlačítkem.
+
+\begin{table}[!ht]
+\centering
+\caption{Požadavky pro čtení konverzace}
+\label{tab:historie}
+\small\linespread{1.08}\selectfont
+\begin{tabular}{@{}ll@{}}
+\toprule
+Metoda a~cesta za \soubor{/api/rooms/:roomId} & Účel požadavku \\
+\midrule
+\texttt{GET}\enspace\soubor{/messages} & Poslední část historie \\
+\texttt{GET}\enspace\soubor{/messages?before=125} & Zprávy před zprávou č.~125 \\
+\texttt{GET}\enspace\soubor{/messages/search?q=projekt} & Výskyty textu \emph{projekt} \\
+\texttt{GET}\enspace\soubor{/messages/125/context} & Zpráva č.~125 a~její okolí \\
+\texttt{POST}\enspace\soubor{/read} & Uložení pozice čtení \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Pozice čtení v~soukromé konverzaci}
+Červený vykřičník u~soukromého rozhovoru upozorňuje uživatele, že
+v~něm má nepřečtené zprávy. Odesílatel se z~něj nedozví, zda si druhý
+účastník jeho zprávu přečetl.
+
+Jakmile je okno aktivní, konverzace viditelná a~uživatel se nachází
+na konci seznamu, klient odešle požadavek na uložení pozice čtení
+(viz tabulka~\ref{tab:historie}). Server uchovává u~členství identifikátor
+poslední přečtené zprávy \texttt{last\_read\_message\_id}.
+
+Pokud uživatel na telefonu dočetl až ke zprávě č.~125 a~z~počítače
+později dorazí požadavek se starší hodnotou 120, databáze pomocí
+funkce \texttt{GREATEST} ponechá hodnotu 125. Dříve přečtené zprávy se
+tak znovu neoznačí jako nepřečtené.
+
+\clearpage
+\section{Úpravy, mazání a~přeposílání}
+Autor může upravit text vlastní zprávy nebo popisek animace GIF.
+Klient spolu s~novým textem posílá čas poslední známé úpravy.
+Pokud uživatel otevře stejnou zprávu na dvou kartách a~na první
+změnu uloží, druhá karta už pracuje se starší verzí. Server její
+požadavek odmítne stavem HTTP~409. Uživatel může zprávu znovu otevřít
+a~upravit aktuální text. Příloha, čas odeslání a~vazba na původní
+zprávu zůstávají při úpravě zachovány.
+
+Při smazání server odstraní text i~přílohu a~uloží čas smazání.
+Identifikátor zprávy zůstane v~databázi, aby na ni mohly dál odkazovat
+dřívější odpovědi. Přeposláním vzniká samostatná kopie, kterou pozdější
+úprava originálu nezmění. Zprávu ze společné místnosti lze přeposlat
+do společné i~soukromé konverzace. Soukromou zprávu lze přeposlat
+pouze do jiné soukromé konverzace.
+
+\section{Přílohy GIF a~diktování}
+Při vyhledávání animací se klient obrátí na server aplikace, který
+odešle dotaz službě KLIPY.~\cite{klipy} Při odesílání zprávy předá
+klient identifikátor vybrané animace v~poli \texttt{gif\_slug}.
+Server u~poskytovatele ověří její adresu. Během čekání na odpověď se
+uživatel mohl odhlásit, proto server před zápisem znovu ověří relaci
+a~členství. K~jedné zprávě uloží nejvýše jeden odkaz na animaci.
+
+Diktování využívá rozhraní \texttt{SpeechRecognition}.~\cite{speech}
+Po povolení mikrofonu prohlížeč převede řeč na text a~vloží ho
+do rozepsané zprávy. Před odesláním může uživatel text opravit.
+Při změně místnosti se diktování ukončí. Prohlížeč může ke zpracování
+zvuku využít službu svého poskytovatele.
+
+\section{Omezení odesílání}
+Na jeden účet připadá nejvýše 40~odeslání za 60~sekund. Do limitu se
+započítávají také uložené úpravy a~každá cílová místnost při přeposílání.
+Mezi odesláním dvou animací musí uplynout alespoň 30~sekund. Desátý pokus
+o~odeslání stejného obsahu během minuty zablokuje odesílání na tři
+minuty. Při překročení limitu server odpoví stavem HTTP~429 a~v~hlavičce
+\texttt{Retry-After} uvede dobu do dalšího pokusu.
 
 \chapter{Testování}
-\section{Testovací scénáře}
-\section{Výsledky testování}
+\section{Automatizované testy serveru}
+Dne 31.~prosince 2026 proběhlo ověření revize \texttt{97cf79b} na
+Debianu~13 s~Node.js~24 a~PostgreSQL~17. Sestavení klienta příkazem
+\texttt{npm run build} proběhlo úspěšně. Při spuštění \texttt{npm test}
+prošlo všech 42~testů serveru. Žádný test nebyl přeskočen.
 
-\chapter{Nasazení a používání aplikace}
-\section{Konfigurace a spuštění}
+Testy využívají modul \texttt{node:test}, dočasnou databázi PostgreSQL
+a~skutečná spojení přes HTTP a~Socket.IO. Odpovědi GitHubu, Googlu
+a~služby KLIPY jsou simulované. V~testovacím prostředí nebylo možné
+použít místní unixový socket. Pomocný skript proto v~pracovní kopii
+připojoval testy k~dočasné databázi přes místní rozhraní TCP.
+Kód aplikace i~ověřované podmínky zůstaly stejné.
+
+\begin{table}[!ht]
+\centering
+\caption{Vybrané scénáře ze sady serverových testů}
+\label{tab:testy}
+\small\linespread{1.15}\selectfont
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{6.1cm}>{\raggedright\arraybackslash}p{9cm}@{}}
+\toprule
+Scénář & Pozorovaný výsledek \\
+\midrule
+Aktualizace databáze po migraci č.~11 &
+Po migracích č.~12 a~13 zůstaly původní účet i~text zprávy zachovány.
+Zpráva nebyla označena jako upravená. \\[6pt]
+Dvě současné úpravy stejné verze zprávy &
+Jedna úprava se uložila, druhá skončila konfliktem HTTP~409. \\[6pt]
+Odhlášení během ověřování animace GIF &
+Po obdržení odpovědi od poskytovatele server zprávu neuložil. \\[6pt]
+Opakované přijetí pozvánky &
+V~historii zůstala právě jedna kopie úvodní zprávy. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Testy přihlášení kontrolují také chování po vypršení relace. Server musí
+zablokovat přístup k~datům přes HTTP i~přes již navázaná spojení
+Socket.IO. Další zkouška ověřuje, že po přihlášení k~jinému účtu
+server odmítne požadavek s~původní značkou relace.
+
+Kontrola oprávnění zahrnuje i~vyhledávání a~načtení okolních zpráv.
+Uživatel bez přístupu k~místnosti nesmí získat její obsah ani tehdy,
+když zná identifikátor konkrétní zprávy. Vybrané výsledky shrnuje
+tabulka~\ref{tab:testy}.
+
+\clearpage
+\section{Ověření soukromé konverzace}
+Doplňková zkouška se třemi účty sledovala přechod ze společné diskuse
+do soukromé konverzace. Proběhla nezávisle na uvedených 42~testech.
+Uživatelé~A a~B spolu komunikovali. Pomocí účtu~C se ověřovalo,
+zda má k~jejich soukromým zprávám přístup i~další uživatel ze stejné
+společné místnosti.
+
+\begin{enumerate}
+  \setlength{\itemsep}{3pt}
+  \item V~místnosti \emph{General} odeslal uživatel~A zprávu a~uživatel~B
+  na ni odpověděl. Účet~C měl přístup k~oběma příspěvkům.
+  \item Uživatel~A poslal uživateli~B pozvánku s~úvodním textem.
+  Před přijetím pozvánky server pokus o~načtení soukromé historie
+  odmítl stavem HTTP~403.
+  \item Uživatel~B pozvánku dvakrát potvrdil a~odeslal odpověď.
+  Přes Socket.IO dorazilo oznámení o~změně. Načtená historie obsahovala
+  pouze úvodní text a~odpověď.
+  \item Když se uživatel~C pokusil načíst historii soukromého rozhovoru,
+  server vrátil stavový kód HTTP~403. Uživatel~A viděl u~rozhovoru
+  příznak nepřečtených zpráv. Jakmile rozhovor označil jako přečtený,
+  příznak zmizel.
+\end{enumerate}
+
+\section{Rozhraní v~prohlížeči}
+Tabulka~\ref{tab:displeje} shrnuje dřívější kontrolu rozhraní
+při různých rozměrech okna. Při zachování šířky 360~pixelů se výška
+zmenšila z~800 na 330~pixelů. Tím se napodobil úbytek prostoru po
+otevření obrazovkové klávesnice. Pole i~tlačítko pro odeslání zůstaly
+viditelné.
+
+\begin{table}[htbp]
+\centering
+\caption{Samostatná kontrola rozložení v~prohlížeči}
+\label{tab:displeje}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Rozměry v~pixelech & Zobrazená navigace & Pole a~tlačítko pro odeslání \\
+\midrule
+360 $\times$ 800   & Výběr místnosti & Obojí viditelné \\
+360 $\times$ 330   & Zmenšená navigace & Obojí viditelné \\
+390 $\times$ 844   & Přepínání seznamů & Obojí viditelné \\
+1\,366 $\times$ 768 & Oba postranní seznamy & Obojí viditelné \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Při běžném používání aplikace na svém telefonu jsem mohl zprávy
+psát i~odesílat s~otevřenou klávesnicí. Na jiných modelech telefonů
+se může rozložení lišit.
+
+Přesnost diktování, kapacitu serveru a~provoz ve školním prostředí
+by bylo třeba ověřit samostatně.
+
+\chapter{Nasazení a~používání aplikace}
+\section{Místní spuštění}
+Ke spuštění slouží Docker s~nástrojem Docker Compose. Při první
+instalaci vytvořte v~adresáři \texttt{my-app} místní konfigurační soubor.
+
+\begin{verbatim}
+cp server/.env.example server/.env
+\end{verbatim}
+
+Do souboru doplňte adresu aplikace a~přístupové údaje podle
+přílohy~\ref{priloha:materialy}. Pro místní spuštění použijte
+\url{http://localhost:3001}. Návratová adresa pro GitHub končí
+cestou \texttt{/callback}, pro Google cestou
+\texttt{/auth/google/callback}. Vyplněný soubor uchovávejte mimo
+veřejný repozitář.
+
+{\small
+\begin{verbatim}
+docker compose --env-file server/.env config --quiet
+docker compose --env-file server/.env up -d --build
+docker compose --env-file server/.env ps -a
+\end{verbatim}
+}
+
+Compose spustí databázi \texttt{db}. Po kontrole její dostupnosti služba
+\texttt{provision} připraví databázové role a~služba \texttt{setup}
+provede migrace a~doplní výchozí místnosti. Obě přípravné služby mají
+skončit s~kódem~0. Poté služba \texttt{backend} zpřístupní aplikaci
+na portu 3001. Při aktualizaci ponechte původní konfiguraci i~databázový
+svazek a~zopakujte sestavení a~spuštění služeb.
+
+\section{Sestavení obrazu na GitHubu}
+Po odeslání změn do větve \texttt{main} nebo při ručním spuštění
+sestaví služba GitHub Actions obraz podle souboru \soubor{my-app/Dockerfile}.
+Postup určuje soubor \soubor{.github/workflows/publish-image.yaml}.
+Výsledný obraz se publikuje do registru GitHub Container Registry
+pod názvem \soubor{ghcr.io/impocz/chaappeloquence}. Kromě značky
+\texttt{latest} dostane také značku s~identifikátorem konkrétní revize.
+Podle ní lze pro školní nasazení vybrat stejnou verzi, která prošla
+ověřením. Publikováním obrazu postup na GitHubu končí.
+
+\clearpage
+\section{Příprava školního nasazení v~Kubernetes}
+Pro školní prostředí je navrženo nasazení v~Kubernetes. V~revizi
+\texttt{97cf79b} jsou k~dispozici skripty pro přípravu databáze
+a~sestavení obrazu. Konfigurační soubory pro školní cluster v~této
+revizi chybějí. Následující postup popisuje plán nasazení.
+
+\begin{enumerate}
+  \setlength{\itemsep}{2pt}
+  \item PostgreSQL potřebuje trvalé úložiště, aby při nahrazení
+  kontejneru zůstaly zachovány účty a~zprávy.
+  \item Po zpřístupnění databáze připraví samostatná úloha
+  (\texttt{Job}) pomocí skriptu \soubor{deploy/provision.sh} databázové
+  role. Následující úloha spustí \texttt{node}\nobreakspace\soubor{server/setupDatabase.js}
+  s~právy pro migrace.
+  \item Po úspěšném dokončení obou úloh se spustí aplikační server
+  (\texttt{Deployment}) s~omezenými právy role \texttt{eloquence\_runtime}.
+  Uvnitř clusteru jej zpřístupní služba (\texttt{Service}).
+  \item Ingress předá službě požadavky přijaté přes HTTPS včetně
+  požadavků na navázání spojení WebSocket.~\cite{ingress} Této adrese musí odpovídat
+  \soubor{FRONTEND_ORIGIN} i~návratové adresy obou poskytovatelů
+  přihlášení. Do \soubor{TRUSTED_PROXIES} patří adresy důvěryhodných
+  prostředníků.
+\end{enumerate}
+
 \section{Uživatelská příručka}
+\begin{enumerate}
+  \item Na úvodní stránce vyberte GitHub nebo Google. Při první
+  návštěvě přijměte podmínky používání a~zvolte uživatelské jméno.
+  \item Otevřete společnou místnost. Na telefonu ji najdete v~záložce
+  místností (\emph{Rooms}), na počítači v~levém seznamu. Napište
+  zprávu a~odešlete ji šipkou. Nabídku zprávy otevřete na telefonu
+  podržením prstu.
+  \item Vyberte autora zprávy nebo vyhledejte uživatele v~seznamu
+  soukromých rozhovorů (\emph{DMs}). K~pozvánce můžete připojit
+  krátký úvod. Příjemce ji najde pod ikonou schránky. Po přijetí
+  se rozhovor zobrazí oběma účastníkům v~seznamu konverzací.
+  \item Pro přidání animace použijte tlačítko GIF. Je-li dostupné
+  diktování, použijte ikonu mikrofonu. Historii procházejte posunem
+  nahoru a~konkrétní text hledejte přes ikonu lupy.
+\end{enumerate}
+
+V~nabídce vlastní zprávy lze upravit text, přeposlat zprávu nebo ji
+smazat. Nastavení účtu otevřete přes profilový obrázek. Odtud lze
+změnit jméno nebo připojit další způsob přihlášení. K~ukončení
+práce použijte odhlášení v~záhlaví.
 
 \kapitolaBezCisla{Závěr}
+Na původní chat ze druhého ročníku jsem navázal aplikací, ve které
+se lidé mohou seznámit ve třech společných místnostech a~poté
+pokračovat v~soukromí. Uživatel může oslovit přímo autora příspěvku,
+který ho zaujal. Po přijetí pozvánky se oběma účastníkům otevře
+soukromá konverzace a~při dalším přihlášení se k~ní mohou vrátit.
 
-% Po doplnění zdrojů nahraďte tento nadpis prostředím thebibliography
-% nebo výpisem bibliografie.
-\kapitolaBezCisla{Seznam použitých zdrojů}
+Při ověření se třemi účty byla společná diskuse přístupná všem
+třem uživatelům. Po přijetí pozvánky měli k~historii soukromé konverzace
+přístup pouze její dva účastníci. Zkouška současně ověřila, že se při opakovaném
+potvrzení pozvánky úvodní zpráva uloží pouze jednou.
 
-% Odkomentujte po přidání obrázků nebo tabulek s popisky.
-% \listoffigures
-% \listoftables
+\section*{Nedokončené funkce}
+Do odevzdávané verze jsem nestihl zahrnout čtyři plánované funkce.
+
+\begin{itemize}
+  \setlength{\itemsep}{6pt}
+  \item \textbf{Hovory.} Uživatelé spolu zatím nemohou volat.
+  Mikrofon slouží pouze k~převodu řeči na text rozepsané zprávy.
+  \item \textbf{Nahrávání obrázků.} K~zprávě lze připojit animaci GIF
+  z~nabídky služby KLIPY. Vlastní obrázek ze zařízení uživatel nahrát
+  nemůže.
+  \item \textbf{Přihlášení přes Discord.} Databáze už uvádí Discord
+  mezi poskytovateli přihlášení. Aplikace zatím podporuje přihlášení
+  a~propojení účtu pouze přes GitHub a~Google.
+  \item \textbf{Vytváření a~správa vlastních místností.} Uživatelé
+  zatím nemohou zakládat skupinové místnosti, spravovat jejich členy
+  ani nastavovat jejich oprávnění.
+\end{itemize}
+
+Vlastní místnosti by rozšířily původní možnost navázat kontakt
+ve společné diskusi. Pokud se v~ní dnes seznámí tři lidé, mohou si
+v~soukromí psát jen po dvojicích. Ve vlastní místnosti by v~rozhovoru
+mohli pokračovat všichni tři společně.
+
+\renewcommand{\bibname}{Seznam použitých zdrojů}
+\begin{thebibliography}{99}
+\addcontentsline{toc}{chapter}{\bibname}
+\small
+\raggedright
+\setlength{\itemsep}{.75em}
+\def\UrlFont{\footnotesize\ttfamily}
+\bibitem{vue} Vue.js. \emph{Úvod do tvorby uživatelského rozhraní}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://vuejs.org/guide/introduction.html}
+
+\bibitem{vite} Vite. \emph{Sestavení aplikace pro nasazení}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://vite.dev/guide/build.html}
+
+\bibitem{tailwind} Tailwind CSS. \emph{Přizpůsobení rozhraní šířce obrazovky}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://tailwindcss.com/docs/responsive-design}
+
+\bibitem{node} Node.js. \emph{Úvod do běhového prostředí Node.js}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://nodejs.org/en/learn/getting-started/introduction-to-nodejs}
+
+\bibitem{express} Express. \emph{Směrování požadavků}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://expressjs.com/en/guide/routing.html}
+
+\bibitem{socket} Socket.IO. \emph{Skupiny připojených klientů}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://socket.io/docs/v4/rooms/}
+
+\bibitem{postgres} PostgreSQL. \emph{Integritní omezení v~PostgreSQL~17}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://www.postgresql.org/docs/17/ddl-constraints.html}
+
+\bibitem{pg} node-postgres. \emph{Provádění parametrizovaných dotazů}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://node-postgres.com/features/queries}
+
+\bibitem{compose} Docker. \emph{Řízení pořadí spouštění služeb v~Docker Compose}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://docs.docker.com/compose/how-tos/startup-order/}
+
+\bibitem{github} GitHub. \emph{Autorizace aplikací pomocí OAuth}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps}
+
+\clearpage
+\bibitem{google} Google. \emph{Ověřování identity pomocí OpenID Connect}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://developers.google.com/identity/openid-connect/openid-connect}
+
+\bibitem{klipy} KLIPY. \emph{Úvod do používání rozhraní pro animace GIF}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://docs.klipy.com/getting-started}
+
+\bibitem{speech} MDN Web Docs. \emph{Rozpoznávání řeči v~prohlížeči}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition}
+
+\bibitem{viewport} MDN Web Docs. \emph{Viditelná oblast stránky v~prohlížeči}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://developer.mozilla.org/en-US/docs/Web/API/VisualViewport}
+
+\bibitem{ingress} Kubernetes. \emph{Směrování požadavků prostřednictvím Ingressu}. [online].
+[cit. 30.~12.~2026]. \newline\url{https://kubernetes.io/docs/concepts/services-networking/ingress/}
+
+\end{thebibliography}
+
+
+\noindent\textbf{Podklady k~popisu aplikace}\par
+Popis odpovídá zdrojovému kódu, migracím, testům a~konfiguraci projektu
+\href{https://github.com/ImpocZ/ChaappEloquence/tree/97cf79b1aac685852e25205b43cc4ba3683fa107}{\emph{ChaappEloquence}, revize \texttt{97cf79b}}
+ve větvi \texttt{main} [cit. 31.~12.~2026].\newline
+\url{https://github.com/ImpocZ/ChaappEloquence}
+
+\noindent\textbf{Použití nástrojů umělé inteligence}\par
+Nástroje OpenAI byly použity při tvorbě a~jazykové úpravě dokumentace
+a~při kontrole překladu v~systému \LaTeX{}. Při tvorbě zdrojového kódu
+aplikace byly využity i~další nástroje umělé inteligence.
+
+\kapitolaBezCisla{Seznam obrázků a~tabulek}
+\makeatletter
+\section*{Obrázky}
+\@starttoc{lof}
+\section*{Tabulky}
+\@starttoc{lot}
+\makeatother
 
 \appendix
 \titleformat{\chapter}[block]{\normalfont\bfseries\LARGE}{Příloha \thechapter}{10pt}{}
 \chapter{Doplňující materiály}
+\label{priloha:materialy}
+
+\section{Orientace ve zdrojových souborech}
+V~adresáři \texttt{my-app} je klientská část ve složce \soubor{src/}.
+Kód pro přihlášení, zprávy, pozvánky a~živá spojení je ve složce
+\soubor{server/}. Skripty pro změny schématu obsahuje složka
+\soubor{migrations/}. Sestavení a~spuštění určují soubory
+\soubor{Dockerfile} a~\soubor{compose.yaml}.
+
+\section{Proměnné prostředí}
+Vzor nastavení najdete v~souboru \texttt{server/.env.example}. Pro každé databázové
+heslo a~každý podpisový klíč použijte samostatnou náhodnou hodnotu.
+
+\begin{table}[!ht]
+\centering
+\caption{Proměnné prostředí pro místní spuštění}
+\label{tab:promenne}
+\small\linespread{1}\selectfont
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{8.0cm}>{\raggedright\arraybackslash}p{7.2cm}@{}}
+\toprule
+Proměnné & Význam \\
+\midrule
+\soubor{PGPASSWORD}, \soubor{MIGRATION_PASSWORD}, \soubor{RUNTIME_PASSWORD}
+ & Hesla správce databáze, role pro migrace a~běžící aplikace \\[3pt]
+\soubor{SECRET_KEY1}, \soubor{SECRET_KEY2}
+ & Podpisové klíče pro soubory cookie \\[3pt]
+\soubor{GITHUB_CLIENT_ID}, \soubor{GITHUB_CLIENT_SECRET}, \soubor{GITHUB_CALLBACK_URL}
+ & Identifikátor, klíč a~návratová adresa pro GitHub \\[3pt]
+\soubor{GOOGLE_CLIENT_ID}, \soubor{GOOGLE_CLIENT_SECRET}, \soubor{GOOGLE_CALLBACK_URL}
+ & Odpovídající údaje pro Google \\[3pt]
+\soubor{GIF_API_KEY} & Přístupový klíč služby KLIPY \\[3pt]
+\soubor{FRONTEND_ORIGIN} & Veřejná adresa aplikace bez cesty \\[3pt]
+\soubor{TRUSTED_PROXIES} & Adresy důvěryhodných prostředníků. Při místním přístupu ponechte hodnotu prázdnou. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Spuštění testů}
+Z~adresáře \texttt{my-app} spusťte \texttt{npm ci} a~\texttt{npm test}.
+V~Linuxu testy vyžadují Node.js~24, nástroje PostgreSQL~17
+a~příkaz \texttt{setsid}.
 
 \end{document}

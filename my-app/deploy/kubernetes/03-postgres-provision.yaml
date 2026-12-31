@@ -1,0 +1,193 @@
+# Keep the ConfigMap in sync with deploy/provision.sh and deploy/provision.sql.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-provision-scripts
+  namespace: ${APP_NAMESPACE}
+immutable: true
+data:
+  provision.sh: |
+    #!/bin/sh
+    set -eu
+    # Run only in the database administrator job. Keep credentials out of argv,
+    # SQL text and logs. psql's password prompt generates the SCRAM verifier.
+    export PGPASSWORD
+    PGPASSWORD=$(cat "$PGPASSWORD_FILE")
+    migration=$(cat "$MIGRATION_PASSWORD_FILE")
+    runtime=$(cat "$RUNTIME_PASSWORD_FILE")
+    for value in "$PGPASSWORD" "$migration" "$runtime"; do
+      case "$value" in
+        ''|*'
+    '*|*"$(printf '\r')"*) echo 'Use nonempty, single-line passwords.' >&2; exit 1 ;;
+      esac
+    done
+    if [ "$PGPASSWORD" = "$migration" ] || [ "$PGPASSWORD" = "$runtime" ] || [ "$migration" = "$runtime" ]; then
+      echo 'Use separate passwords for all three database roles.' >&2
+      exit 1
+    fi
+
+    # Verify pre-existing roles before giving either of them ownership or access.
+    check_logins() {
+      PGPASSWORD=$migration psql -X -qw -U eloquence_migrator -c 'SELECT 1' >/dev/null
+      PGPASSWORD=$runtime psql -X -qw -U eloquence_runtime -c 'SELECT 1' >/dev/null
+    }
+    existing=$(psql -X -qAtw -c "SELECT count(*) FROM pg_catalog.pg_roles
+      WHERE rolname IN ('eloquence_migrator', 'eloquence_runtime')")
+    if [ "$existing" != 0 ]; then
+      check_logins
+    fi
+
+    # Disconnect the control terminal so \password reads only the pipe.
+    printf '%s\n' "$migration" "$migration" "$runtime" "$runtime" |
+      setsid --wait psql -X -qw --set=ON_ERROR_STOP=on --single-transaction -f "$(dirname "$0")/provision.sql"
+
+    if [ "$existing" = 0 ]; then
+      check_logins
+    fi
+  provision.sql: |
+    -- Dedicated Eloquence database only. Serialize with the migration job.
+    SET LOCAL search_path = pg_catalog;
+    SELECT pg_advisory_xact_lock(734201);
+    SELECT count(*) = 0 AS install_roles FROM pg_roles
+    WHERE rolname IN ('eloquence_migrator', 'eloquence_runtime') \gset
+    \if :install_roles
+      CREATE ROLE eloquence_migrator LOGIN NOINHERIT;
+      CREATE ROLE eloquence_runtime LOGIN NOINHERIT;
+      SET LOCAL password_encryption = 'scram-sha-256';
+      \password eloquence_migrator
+      \password eloquence_runtime
+    \endif
+
+    DO $$
+    BEGIN
+      IF (SELECT count(*) FROM pg_roles r
+          WHERE rolname IN ('eloquence_migrator', 'eloquence_runtime')
+            AND rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
+            AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
+            AND NOT EXISTS (SELECT FROM pg_database WHERE datdba = r.oid)
+         ) <> 2 THEN
+        RAISE EXCEPTION 'Expected two dedicated, unprivileged Eloquence logins';
+      END IF;
+      EXECUTE format('REVOKE CREATE, TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+      EXECUTE format('GRANT CONNECT ON DATABASE %I TO eloquence_migrator, eloquence_runtime', current_database());
+    END $$;
+
+    REVOKE CREATE ON SCHEMA public FROM PUBLIC, eloquence_runtime;
+    GRANT USAGE, CREATE ON SCHEMA public TO eloquence_migrator;
+    GRANT USAGE ON SCHEMA public TO eloquence_runtime;
+
+    -- Upgrade the old single-role installation without changing data, checksums
+    -- or ownership of unrelated objects. Identity sequences follow their tables.
+    DO $$
+    DECLARE
+      item record;
+    BEGIN
+      FOR item IN
+        SELECT relname FROM pg_class
+        WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+          AND relowner = current_user::regrole
+          AND relname IN ('schema_migrations', 'users', 'auth_accounts', 'rooms',
+            'memberships', 'messages', 'message_attachments', 'dm_invitations',
+            'user_send_limits', 'send_rate_events', 'auth_sessions',
+            'terms_acceptances', 'request_limits')
+      LOOP
+        EXECUTE format('ALTER TABLE public.%I OWNER TO eloquence_migrator', item.relname);
+      END LOOP;
+      FOR item IN
+        SELECT typname FROM pg_type
+        WHERE typnamespace = 'public'::regnamespace AND typtype = 'e'
+          AND typowner = current_user::regrole
+          AND typname IN ('room_type', 'auth_provider', 'dm_invitation_status')
+      LOOP
+        EXECUTE format('ALTER TYPE public.%I OWNER TO eloquence_migrator', item.typname);
+      END LOOP;
+      IF EXISTS (SELECT FROM pg_proc WHERE oid = to_regprocedure('public.clear_deleted_account_send_limits()')
+                 AND proowner = current_user::regrole) THEN
+        ALTER FUNCTION public.clear_deleted_account_send_limits() OWNER TO eloquence_migrator;
+      END IF;
+    END $$;
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-provision
+  namespace: ${APP_NAMESPACE}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: provision
+          image: postgres:17-bookworm
+          command: ["sh", "-ec"]
+          args:
+            - |
+              sh /provision/provision.sh
+              echo "Both database logins verified."
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: PGHOST
+              value: db
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: chatting_app
+            - name: PGUSER
+              value: chatting_app
+            - name: PGCONNECT_TIMEOUT
+              value: "10"
+            - name: PGPASSWORD_FILE
+              value: /run/secrets/admin
+            - name: MIGRATION_PASSWORD_FILE
+              value: /run/secrets/migrator
+            - name: RUNTIME_PASSWORD_FILE
+              value: /run/secrets/runtime
+          volumeMounts:
+            - name: scripts
+              mountPath: /provision
+              readOnly: true
+            - name: passwords
+              mountPath: /run/secrets
+              readOnly: true
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      volumes:
+        - name: scripts
+          configMap:
+            name: postgres-provision-scripts
+        - name: passwords
+          projected:
+            defaultMode: 288 # 0440
+            sources:
+              - secret:
+                  name: postgres-admin
+                  items:
+                    - key: password
+                      path: admin
+              - secret:
+                  name: postgres-migrator
+                  items:
+                    - key: password
+                      path: migrator
+              - secret:
+                  name: postgres-runtime
+                  items:
+                    - key: password
+                      path: runtime

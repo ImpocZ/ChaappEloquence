@@ -1,0 +1,57 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: eloquence-db-setup
+  namespace: ${APP_NAMESPACE}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: setup
+          # Use the same image digest for the application and its migrations.
+          image: ghcr.io/impocz/chaappeloquence@sha256:8260532c7b5badd557cb1747fca554d1a3648a6610aeebd526c70ec363d7616b
+          command: ["node", "server/setupDatabase.js"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: PGHOST
+              value: db
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: chatting_app
+            - name: PGUSER
+              value: eloquence_migrator
+            - name: PGPASSWORD_FILE
+              value: /run/secrets/migrator/password
+          volumeMounts:
+            - name: migrator
+              mountPath: /run/secrets/migrator
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: migrator
+          secret:
+            secretName: postgres-migrator
+            defaultMode: 288 # 0440
+            items:
+              - key: password
+                path: password

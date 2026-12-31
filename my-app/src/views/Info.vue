@@ -1,5 +1,6 @@
 <script setup>
 import PublicLayout from "../components/PublicLayout.vue";
+const documentationUrl = "/eloquence-dokumentace.pdf";
 const questions = [
   [
     "How do I get back to my chats?",
@@ -39,6 +40,22 @@ const questions = [
           computer.
         </p>
         <RouterLink class="chat-button mt-8" to="/support">Get help</RouterLink>
+        <section class="mt-10">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xl font-semibold">Project documentation</h2>
+            <a
+              :href="documentationUrl"
+              target="_blank"
+              rel="noopener"
+              class="text-sm text-[var(--accent)] hover:underline"
+            >Open PDF in new tab</a>
+          </div>
+          <iframe
+            :src="`${documentationUrl}#navpanes=0&view=FitH`"
+            title="Eloquence project documentation (PDF, Czech)"
+            class="mx-auto block h-[75dvh] max-h-[60rem] w-full rounded-md border border-[var(--line)]"
+          ></iframe>
+        </section>
       </template>
       <template v-else>
         <h1 class="mb-8 text-4xl font-bold tracking-tight">Support</h1>

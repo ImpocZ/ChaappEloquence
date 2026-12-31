@@ -6,7 +6,6 @@ export function securityHeaders(frontendOrigin) {
     "default-src 'self'",
     "base-uri 'none'",
     "object-src 'none'",
-    "frame-ancestors 'none'",
     "script-src 'self'",
     "style-src 'self'",
     // Vue sets inline styles for icons, dialogs and the mobile viewport.
@@ -18,10 +17,11 @@ export function securityHeaders(frontendOrigin) {
   ].join("; ");
 
   return (req, res, next) => {
+    const isDocumentation = req.path === "/eloquence-dokumentace.pdf";
     res.set({
-      "Content-Security-Policy": policy,
+      "Content-Security-Policy": `${policy}; frame-ancestors '${isDocumentation ? "self" : "none"}'`,
       "X-Content-Type-Options": "nosniff",
-      "X-Frame-Options": "DENY",
+      "X-Frame-Options": isDocumentation ? "SAMEORIGIN" : "DENY",
       // Keep Origin on the same-origin link form POST, omit external referrers.
       "Referrer-Policy": "same-origin",
       "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
